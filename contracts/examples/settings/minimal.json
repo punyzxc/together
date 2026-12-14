@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "performance_mode": "balanced",
+  "theme": "system",
+  "autostart": false,
+  "tray": {
+    "enabled": true,
+    "close_to_tray": true,
+    "start_minimized": false
+  },
+  "privacy": {
+    "remember_sources": true,
+    "save_frames": false,
+    "send_telemetry": false
+  },
+  "hotkeys": {
+    "toggle_click_through": "Ctrl+Alt+C",
+    "toggle_cards": "Ctrl+Alt+H",
+    "open_window": "Ctrl+Alt+T"
+  },
+  "sources": [],
+  "regions": [],
+  "cards": [],
+  "layouts": []
+}
