@@ -159,9 +159,18 @@ pub enum Shape {
     Rounded {
         radius: f32,
     },
+    /// Rectangle locked to 1:1 (the window keeps a square aspect while resizing).
+    Square,
     Circle,
     Oval,
     Heart,
+}
+
+impl Shape {
+    /// The width / height ratio this shape forces on the card, if any.
+    pub fn forced_aspect(self) -> Option<f32> {
+        matches!(self, Shape::Square).then_some(1.0)
+    }
 }
 
 /// Card border, drawn inside the shape outline.
@@ -323,6 +332,15 @@ mod tests {
     fn aspect() {
         let r = RegionRect::new(0.0, 0.0, 0.5, 1.0).unwrap();
         assert!((r.aspect_on(ContentSize::new(1000, 500)).unwrap() - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn square_forces_one_to_one() {
+        assert_eq!(Shape::Square.forced_aspect(), Some(1.0));
+        assert_eq!(Shape::Circle.forced_aspect(), None);
+        assert_eq!(Shape::Rect.forced_aspect(), None);
+        let s = serde_json::to_string(&Shape::Square).unwrap();
+        assert_eq!(serde_json::from_str::<Shape>(&s).unwrap(), Shape::Square);
     }
 
     #[test]

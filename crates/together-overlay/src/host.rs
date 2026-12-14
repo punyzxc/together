@@ -155,6 +155,15 @@ impl FrameSlot {
     }
 }
 
+/// Position and size of a card window in physical screen pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CardBounds {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
 /// Initial configuration of a card. Position and size are physical screen pixels.
 pub struct CardConfig {
     pub position: (i32, i32),
@@ -188,6 +197,7 @@ enum Update {
     Visible(bool),
     Move(i32, i32),
     Resize(u32, u32),
+    Topmost,
     Redraw,
 }
 
@@ -196,6 +206,7 @@ enum Cmd {
     Update(CardId, Update),
     Readback(CardId, Sender<Result<Readback>>),
     Destroy(CardId),
+    ClickThroughAll(bool, Sender<usize>),
     Shutdown,
 }
 
@@ -216,7 +227,6 @@ impl HostShared {
 pub struct OverlayHost {
     shared: Arc<HostShared>,
     thread: Option<JoinHandle<()>>,
-    next_id: AtomicU64,
 }
 
 impl OverlayHost {
@@ -245,7 +255,6 @@ impl OverlayHost {
                 wake,
             }),
             thread: Some(thread),
-            next_id: AtomicU64::new(1),
         })
     }
 
@@ -257,6 +266,21 @@ impl OverlayHost {
         }))
     }
 
+    /// Turns click-through on or off for every card and returns how many cards changed.
+    /// Blocks until the overlay thread has applied it (bounded wait).
+    pub fn set_click_through_all(&self, on: bool) -> Result<usize> {
+        let (tx, rx) = mpsc::channel();
+        self.shared.send(Cmd::ClickThroughAll(on, tx))?;
+        rx.recv_timeout(Duration::from_secs(5))
+            .map_err(|_| OverlayError::HostGone)
+    }
+
+    /// The call for the host's global "exit click-through" hotkey: makes every card
+    /// hit-testable again. Safe to call from any thread, at any time, repeatedly.
+    pub fn exit_click_through(&self) -> Result<usize> {
+        self.set_click_through_all(false)
+    }
+
     /// Creates a card window. Blocks until the window exists.
     pub fn create_card(&self, config: CardConfig) -> Result<CardHandle> {
         let (tx, rx) = mpsc::channel();
@@ -264,7 +288,6 @@ impl OverlayHost {
         let (id, info) = rx
             .recv_timeout(Duration::from_secs(5))
             .map_err(|_| OverlayError::HostGone)??;
-        let _ = self.next_id.fetch_add(1, Ordering::Relaxed);
         Ok(CardHandle {
             id,
             info,
@@ -306,6 +329,26 @@ impl CardHandle {
 
     pub fn is_click_through(&self) -> bool {
         self.info.click_through.load(Ordering::SeqCst)
+    }
+
+    /// Current window bounds in physical screen pixels (what the host persists as the card's
+    /// placement). `None` if the window is gone.
+    pub fn bounds(&self) -> Option<CardBounds> {
+        let mut r = windows::Win32::Foundation::RECT::default();
+        // SAFETY: GetWindowRect may be called from any thread; the out pointer is valid.
+        unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowRect(self.hwnd(), &mut r) }
+            .ok()?;
+        Some(CardBounds {
+            x: r.left,
+            y: r.top,
+            width: (r.right - r.left).max(0) as u32,
+            height: (r.bottom - r.top).max(0) as u32,
+        })
+    }
+
+    /// Puts the card back above other topmost windows without activating it.
+    pub fn reassert_topmost(&self) -> Result<()> {
+        self.update(Update::Topmost)
     }
 
     fn update(&self, u: Update) -> Result<()> {
@@ -393,6 +436,8 @@ struct Card {
     info: Arc<CardInfo>,
     hwnd: HWND,
     wnd: Arc<WndShared>,
+    /// `f32::to_bits` of the ratio the user asked to lock; 0 = none.
+    user_aspect_bits: u32,
     surface: CardSurface,
     region: RegionRect,
     shape: Shape,
@@ -408,6 +453,16 @@ struct Card {
 }
 
 impl Card {
+    /// Publishes the effective aspect lock to the window procedure: a shape that forces a
+    /// ratio (Square) wins over the user's lock.
+    fn sync_aspect(&self) {
+        let bits = self
+            .shape
+            .forced_aspect()
+            .map_or(self.user_aspect_bits, f32::to_bits);
+        self.wnd.aspect_bits.store(bits, Ordering::Relaxed);
+    }
+
     fn needs_frame_draw(&self) -> bool {
         self.visible
             && self.state == SourceState::Live
@@ -476,15 +531,20 @@ struct Overlay {
 
 impl Overlay {
     fn create(&mut self, cfg: CardConfig) -> Result<(CardId, Arc<CardInfo>)> {
-        let (w, h) = (
+        let (mut w, mut h) = (
             cfg.size.0.max(window::MIN_CARD_SIZE as u32),
             cfg.size.1.max(window::MIN_CARD_SIZE as u32),
         );
+        if cfg.shape.forced_aspect().is_some() {
+            w = w.min(h);
+            h = w;
+        }
         let region = cfg
             .region
             .validated()
             .map_err(OverlayError::InvalidRegion)?;
         let wnd = WndShared::new(w, h);
+        wnd.set_shape(cfg.shape);
         let hwnd =
             window::create_card_window(&self.class, cfg.position.0, cfg.position.1, w, h, &wnd)?;
         let surface = match CardSurface::new(&self.pipe, hwnd, w, h) {
@@ -494,10 +554,11 @@ impl Overlay {
                 return Err(e);
             }
         };
-        if cfg.aspect_lock {
-            wnd.aspect_bits
-                .store((w as f32 / h as f32).to_bits(), Ordering::Relaxed);
-        }
+        let user_aspect_bits = if cfg.aspect_lock {
+            (w as f32 / h as f32).to_bits()
+        } else {
+            0
+        };
         let info = Arc::new(CardInfo {
             hwnd: hwnd.0 as isize,
             presented: AtomicU64::new(0),
@@ -507,6 +568,7 @@ impl Overlay {
             info: info.clone(),
             hwnd,
             wnd,
+            user_aspect_bits,
             surface,
             region,
             shape: cfg.shape,
@@ -520,6 +582,7 @@ impl Overlay {
             dirty: true,
             readbacks: Vec::new(),
         };
+        card.sync_aspect();
         if cfg.click_through {
             window::set_click_through(hwnd, true);
         }
@@ -543,19 +606,30 @@ impl Overlay {
                     c.region = r;
                 }
             }
-            Update::Shape(s) => c.shape = s,
+            Update::Shape(s) => {
+                c.shape = s;
+                c.wnd.set_shape(s);
+                c.sync_aspect();
+                if s.forced_aspect().is_some() {
+                    let side = c
+                        .wnd
+                        .width
+                        .load(Ordering::SeqCst)
+                        .min(c.wnd.height.load(Ordering::SeqCst));
+                    window::move_resize(c.hwnd, None, Some((side, side)));
+                }
+            }
             Update::Border(b) => c.border = b,
             Update::Fps(f) => c.fps = f,
             Update::State(s) => c.state = s,
             Update::ClickThrough(on) => window::set_click_through(c.hwnd, on),
             Update::AspectLock(on) => {
                 let (w, h) = (
-                    c.surface.width.max(1) as f32,
-                    c.surface.height.max(1) as f32,
+                    c.wnd.width.load(Ordering::SeqCst).max(1) as f32,
+                    c.wnd.height.load(Ordering::SeqCst).max(1) as f32,
                 );
-                c.wnd
-                    .aspect_bits
-                    .store(if on { (w / h).to_bits() } else { 0 }, Ordering::Relaxed);
+                c.user_aspect_bits = if on { (w / h).to_bits() } else { 0 };
+                c.sync_aspect();
             }
             Update::Frames(slot) => {
                 c.frames = slot;
@@ -567,6 +641,7 @@ impl Overlay {
             }
             Update::Move(x, y) => window::move_resize(c.hwnd, Some((x, y)), None),
             Update::Resize(w, h) => window::move_resize(c.hwnd, None, Some((w, h))),
+            Update::Topmost => window::reassert_topmost(c.hwnd),
             Update::Redraw => {}
         }
         c.dirty = true;
@@ -603,6 +678,14 @@ impl Overlay {
                 }
             },
             Cmd::Destroy(id) => self.destroy_card(id),
+            Cmd::ClickThroughAll(on, reply) => {
+                for c in self.cards.values_mut() {
+                    window::set_click_through(c.hwnd, on);
+                    c.info.click_through.store(on, Ordering::SeqCst);
+                    c.dirty = true;
+                }
+                let _ = reply.send(self.cards.len());
+            }
             Cmd::Shutdown => return false,
         }
         true
