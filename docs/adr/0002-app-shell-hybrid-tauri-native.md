@@ -1,6 +1,6 @@
 # ADR-0002: Оболочка приложения — гибрид Tauri + нативные окна
 
-- Статус: **Accepted**
+- Статус: **Superseded by [ADR-0006](0006-native-rust-ui-slint.md)** (Product Reset: без Tauri/WebView2)
 - Источники: [R-03](../research/R-03-tauri.md)
 
 ## Контекст

@@ -1,47 +1,33 @@
 # TASKS
 
-Статусы: done / in progress / blocked / todo.
+Статусы: done / in progress / pending / blocked / archived.
 
 ## Критический путь
+T-12 (Capture Engine) → T-15 (карточки Overlay) → T-14 (оболочка приложения) → T-17 (QA alpha) → **Alpha EXE** → тест пользователя в реальном звонке Discord.
+Параллельно: T-13 (исследования), D-10 (дизайн-токены для Slint, нужны к T-14), T-16 (tray/hotkeys/settings), T-18 (сборка/CI).
 
-MSVC install -> S-01 spike -> ADR-0001 final -> T-02 (architecture/perf/test/security docs) -> P2-01 core crate -> core capture + overlay (P2-02..P2-08) -> Tauri shell + contracts (P2-10, P2-11, P2-09) -> P3 product UI -> P4 appearance -> P5 QA -> P6 release.
-
-## Таблица
-
-| ID | Task | Owner agent | Depends on | Status |
+## Активные задачи
+| ID | Task | Owner | Depends on | Status |
 |---|---|---|---|---|
-| P0-01 | Preflight окружения | team-lead | — | done |
-| R-01 | Исследование захвата | product-research-architect | P0-01 | done |
-| R-02 | Исследование RTC/virtual camera | rtc-integration-researcher | P0-01 | done |
-| R-03 | Исследование Tauri | product-research-architect | P0-01 | done |
-| R-04 | Исследование дизайна | product-designer | P0-01 | done |
-| T-00a | Проверка формата агентов | team-lead | P0-01 | done |
-| T-00b | Роли агентов и гигиена репозитория | team-lead | T-00a | done |
-| T-04 | Логотип (камера с сердцем) | product-designer | T-00b | done (review fixes pending) |
-| T-01 | Документы: PRODUCT, ROADMAP, TASKS, ADR, research | product-research-architect | R-01..R-04 | done |
-| QA-01 | Review документов (T-01) | qa-security-engineer | T-01 | done |
-| MSVC | Установка MSVC Build Tools 2022 + Windows SDK (admin, пользователь) | user | — | in progress |
-| S-01 | Spike захвата (WGC, рамка, occlusion, resize) | windows-rust-engineer | MSVC | blocked (MSVC) |
-| ADR-0001-final | ADR-0001 final (после S-01) | product-research-architect | S-01 | todo |
-| T-02 | Architecture / perf / test / security docs | product-research-architect | S-01, ADR-0001-final | todo |
-| P2-01 | Скелет core crate | windows-rust-engineer | ADR-0001-final, T-02 | todo |
-| P2-02 | Перечисление источников (окон) | windows-rust-engineer | P2-01 | todo |
-| P2-03 | WGC capture service | windows-rust-engineer | P2-01 | todo |
-| P2-04 | Модель регионов | windows-rust-engineer | P2-01 | todo |
-| P2-05 | Overlay window manager | windows-rust-engineer | P2-03 | todo |
-| P2-06 | Card renderer с формами | graphics-performance-engineer | P2-05 | todo |
-| P2-07 | Hotkeys (вкл. выход из click-through) | windows-rust-engineer | P2-05 | todo |
-| P2-08 | Persistence настроек | windows-rust-engineer | P2-04 | todo |
-| P2-09 | Tray | windows-rust-engineer | P2-10 | todo |
-| P2-10 | Tauri shell + commands | windows-rust-engineer | P2-01 | todo |
-| P2-11 | Контракты через ts-rs | windows-rust-engineer | P2-10 | todo |
-| P3 | Product UI | frontend-motion-engineer | P2-11 | todo |
-| P4 | Appearance studio, пресеты, раскладки | team-lead | P3, P2-06 | todo |
-| P5 | Оптимизация и QA | qa-security-engineer | P4 | todo |
-| P6 | Release | build-release-engineer | P5 | todo |
-| D-01 | Визуальное направление на пересмотре: пользователь прислал референсы (розово-лиловая пастель, пиксель-арт, сакура, мягкое стекло, тёмная ретро-сетка); готовятся 3 варианта на утверждение. Палитра в CLAUDE.md/R-04/логотипе не меняется до утверждения. | product-designer | — | superseded by D-03 |
-| R-05 | Исследование Rust UI-тулкитов (Slint/egui/iced) и замен Tauri-плагинов (трей, хоткеи, single-instance, настройки, установщик) | product-research-architect | — | in progress |
-| S-02 | Спайк: «Главная» на 1–2 Rust UI-тулкитах, замеры exe/RAM/CPU в простое/старт, сравнение с макетом D-03 | windows-rust-engineer | R-05, D-03, MSVC Build Tools | blocked |
-| D-03 | Дизайн-система по референсам (светлая = реф. 1, тёмная = реф. 2), экран «Главная» + видеокарточка | product-designer | — | in progress |
-| T-05 | Концепт-объяснялка docs/CONCEPT.md для обсуждения с GPT | team-lead | S-01, D-04 | done |
-| T-06 | Write-up результатов S-01 | windows-rust-engineer | S-01 | in progress |
+| T-10 | Product Reset: документация, ADR, роли | team-lead | — | done |
+| T-12 | Crates Capture Engine + исправления S-01 (workspace, together-capture, tools/capture-bench) | windows-rust-engineer | T-10 | in progress |
+| T-13 | Исследование: автоопределение плиток, варианты для свёрнутого источника, интеграция live-превью в Slint | source-detection-engineer / product-research-architect | T-10 | in progress |
+| D-10 | Дизайн-система v2 для Slint (токены, экраны, состояния) | product-designer | T-10 | pending |
+| T-14 | Functional Alpha: оболочка приложения (Slint) | native-ui-engineer | T-12, D-10 (токены) | pending |
+| T-15 | Overlay Engine: карточки (drag, resize, click-through, формы) | graphics-performance-engineer | T-12 | pending |
+| T-16 | Tray + hotkeys + settings | windows-rust-engineer | T-12 | pending |
+| T-17 | QA alpha: функционал, приватность, ресурсы | qa-security-engineer | T-14, T-15, T-16 | pending |
+| T-18 | Сборка, установщик, Windows CI | build-release-engineer | T-12 (workspace) | pending |
+| T-19 | Модель данных эффектов (Phase 5/7 prep) | effects-sync-architect | T-10 | pending |
+
+## Выполнено (кратко)
+P0-01 preflight; R-01 исследование захвата; R-02 RTC (теперь архив); R-03 Tauri (архив); R-04 дизайн; T-00a/b роли и гигиена; T-01 первичные документы; QA-01 review; T-04 логотип; MSVC Build Tools; S-01 spike захвата (результаты: spikes/s01-capture/RESULTS.md); T-06 write-up S-01; S-02 spike UI-тулкитов (spikes/s02-ui/RESULTS.md); R-05 исследование Rust UI-тулкитов; T-05 CONCEPT.md (визуалы архивные).
+
+## Архив (история сохранена, в плане не участвует)
+| ID | Что | Причина |
+|---|---|---|
+| P2-01..P2-11, P3, P4, P5, P6 (старый план) | Tauri shell, ts-rs контракты, React UI, старые фазы | Заменены T-12..T-19 и новым ROADMAP |
+| ADR-0002 / ADR-0005 | Tauri + нативные окна; TS-контракты | Superseded ADR-0006 |
+| R-02, ADR-0003 | Together Rooms, LiveKit/Jitsi, WebRTC | Rejected: собственные звонки вне продукта; замена — ADR-0007 |
+| ADR-0004 | Виртуальная камера | Archived: не часть продукта |
+| D-01, D-03 | Розовый пиксель-арт дизайн для UI (design/system) | Archived; только источник для будущего пресета карточки «Pixel» |

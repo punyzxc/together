@@ -2,18 +2,20 @@
 
 | ADR | Тема | Статус |
 |---|---|---|
-| [0001](0001-capture-and-overlay-pipeline.md) | Пайплайн захвата и оверлея | Proposed (после S-01) |
-| [0002](0002-app-shell-hybrid-tauri-native.md) | Оболочка: Tauri + нативные окна | Accepted |
-| [0003](0003-rooms-rtc-strategy.md) | RTC для Rooms | Accepted (direction); implementation deferred until Overlay is stable |
-| [0004](0004-virtual-camera.md) | Виртуальная камера | Deferred |
-| [0005](0005-ts-contracts.md) | TS-контракты (ts-rs) | Accepted |
+| [0001](0001-capture-and-overlay-pipeline.md) | Пайплайн захвата и оверлея | Proposed (ждёт T-12) |
+| [0002](0002-app-shell-hybrid-tauri-native.md) | Оболочка: Tauri + нативные окна | Superseded by 0006 |
+| [0003](0003-rooms-rtc-strategy.md) | RTC для Rooms | Rejected / Archived |
+| [0004](0004-virtual-camera.md) | Виртуальная камера | Archived |
+| [0005](0005-ts-contracts.md) | TS-контракты (ts-rs) | Superseded |
+| [0006](0006-native-rust-ui-slint.md) | Нативный Rust UI на Slint | Accepted |
+| [0007](0007-effects-sync-events-only.md) | Синхронизация эффектов: только события | Proposed (future) |
 
 ## Шаблон
 
 ```md
 # ADR-NNNN: Название
 
-- Статус: Proposed | Accepted | Deferred | Superseded | Rejected
+- Статус: Proposed | Accepted | Deferred | Archived | Superseded | Rejected
 - Источники: ссылки на docs/research
 
 ## Контекст

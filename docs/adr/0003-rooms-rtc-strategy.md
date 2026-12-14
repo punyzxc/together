@@ -1,6 +1,6 @@
 # ADR-0003: Стратегия RTC для Together Rooms
 
-- Статус: **Accepted (direction); implementation deferred until Overlay is stable**
+- Статус: **Rejected / Archived** (Product Reset: собственные Rooms с аудио/видео вне продукта; будущая замена — [ADR-0007](0007-effects-sync-events-only.md))
 - Источники: [R-02](../research/R-02-rtc.md)
 
 ## Контекст

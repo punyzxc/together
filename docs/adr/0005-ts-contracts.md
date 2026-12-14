@@ -1,6 +1,6 @@
 # ADR-0005: TypeScript-контракты
 
-- Статус: **Accepted**
+- Статус: **Superseded** (Product Reset: нет TypeScript и Tauri; контракты — типы Rust в together-core)
 - Источники: [R-03](../research/R-03-tauri.md)
 
 ## Контекст

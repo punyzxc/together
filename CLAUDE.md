@@ -1,66 +1,64 @@
 # Together — agent context
 
-> **⚠ Пересмотр (2026-12-13):** пользователь решил делать окно управления тоже на нативном Rust ради низкого потребления RAM и маленького exe. Tauri/WebView2/React/TypeScript/shadcn/ts-rs НЕ скаффолдить. UI-тулкит выбирается спайком S-02 (кандидаты: Slint, egui, iced). Палитра и визуальный стиль на пересмотре (задача D-03: светлая тема по референсу 1, тёмная по референсу 2 — розовый пиксель-арт). Ниже устаревшие пункты про Tauri/React/графит действуют только до закрытия S-02/D-03; ADR-0002 и ADR-0005 будут переведены в Superseded.
-
 ## Goal
-Windows 11 app "Together" ("Just the two of us."): pick an existing window (Discord, Telegram, browser call), select >=2 regions, show each as a live borderless always-on-top card (shapes, frames, click-through) over a movie.
-Local-only, no account, no own server, no telemetry (Overlay product, MVP). Together Rooms is an optional post-MVP extension (ADR-0003).
-Non-goals: see PRODUCT.md ("Не цели"). Docs are in Russian; API/tech names in English.
+Windows 11 app "Together": «Discord обеспечивает связь. Together обеспечивает пользовательский опыт.»
+Together захватывает окно уже идущего звонка (Discord первым; архитектура не привязана к Discord — позже Telegram/браузер) и превращает плитки камер участников в независимые плавающие стилизованные видеокарточки на рабочем столе (drag, resize, группы, стили, always-on-top, мультимонитор, click-through).
+Локально, без аккаунта, без своего сервера, без телеметрии. Docs на русском; API и технические названия на английском.
 
-## Tech decisions
-- Tauri 2.13: main UI window only (settings, studio, tray). Not used for rendering cards.
-- Overlay: native Win32 thread with its own message loop, MTA, D3D11 + DirectComposition; one top-level window per card.
-- Capture: WGC proposed per ADR-0001, pending spike S-01 (DWM Thumbnail = fallback). Do not treat as final before S-01.
-- `windows` crate pinned 0.62 (matches tauri 2.13 / wry 0.58.2); check `cargo tree -d`.
-- Contracts Rust <-> TS via ts-rs (ADR-0005); generated types are never hand-edited.
-- Frontend: React + TypeScript + Vite + Tailwind + shadcn (adapted to our tokens) + motion + Zustand + Lucide + Inter.
-- i18n: ru default, en second.
+## Non-goals
+Не мессенджер, не собственное приложение для видеозвонков, не конкурент Discord. Нет собственного аудио/видео, чатов, аккаунтов, друзей, соцфункций, виртуальной камеры как обязательной части. Together никогда не просит доступ к микрофону и камере. Единственное будущее исключение: маленький модуль синхронизации событий/состояния для визуальных эффектов (Phase 7, без аудио и видео). Подробнее: PRODUCT.md.
 
-## Planned structure (planned — update when created)
+## Stack
+Rust, Slint (UI окна управления; ADR-0006), Windows Graphics Capture, Direct3D 11, DirectComposition, Win32, windows-rs, GPU-шейдеры, нативные overlay-окна, tray, глобальные hotkeys, локальные настройки. Без Electron и Tauri. Нет WebView, нет Node в рантайме и сборке.
+
+## Module map
+Application, Source Discovery, Capture Engine, Region Detection, Participant Mapping, GPU Compositor, Overlay Engine, Appearance Engine, Effects Engine, Layout Manager, Settings, System Integration, Effects Sync (future). Границы и потоки: ARCHITECTURE.md.
+
+## Planned workspace layout (planned — update when created)
 ```
-src/                    React UI
-src-tauri/src/{capture,compositor,overlay,windows,commands,shortcuts,settings,diagnostics}
-crates/                 shared Rust crates (core)
-spikes/                 throwaway experiments (S-01 ...)
-assets/brand            logo, tray icons (exists)
-docs/adr, docs/research (exist)
+Cargo.toml              workspace at root
+crates/together-core    модели, Settings, Layout, CardAppearance/CardPlacement, без Win32
+crates/together-capture Source Discovery, Capture Engine, Region Detection
+crates/together-overlay GPU Compositor, Overlay Engine, Appearance/Effects shaders
+app/                    Slint app (package `together`), tray, hotkeys, i18n
+tools/capture-bench     замеры и бенчмарки захвата
+spikes/                 архив экспериментов S-01/S-02 (не развивать)
+assets/brand, docs/adr, docs/research, design/system (архив D-03)
 ```
 
-## Commands (fill in once scaffolded)
-- Rust: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` — TODO confirm paths
-- Frontend: `pnpm typecheck`, `pnpm lint`, `pnpm test` — TODO
-- Build: `pnpm tauri build` — TODO
-- Cyrillic project path: if NSIS/makensis fails, build from an ASCII path (copy/junction) or in CI.
+## Commands (after the workspace exists)
+- `cargo fmt --check`
+- `cargo clippy --workspace --all-targets -- -D warnings`
+- `cargo test --workspace`
+- `cargo build --release -p together`
+- Cyrillic project path: если installer/линкер падает, собирать из ASCII-пути (копия/junction) или в CI.
 
 ## Dev rules
-- No video frames over IPC/JSON/Base64. Frames stay on GPU/native side.
-- One capture session per source; many cards share it.
-- Pause capture/render for hidden previews and hidden cards. No polling; use events.
-- Minimal dependencies; justify each new one.
-- Least-privilege Tauri capabilities; no broad fs/shell/http scopes.
-- Privacy: no frames written to disk by default; capture only the window the user explicitly chose, after an explicit action; no injection into other processes; no private Discord APIs/tokens; no DRM/protected-content bypass; no telemetry.
-- Click-through must always have a working hotkey exit.
+- Кадры остаются на GPU; никаких кадров через IPC/JSON/Base64 и никаких readback в горячем пути (исключение: низкочастотные превью, см. ADR после T-13).
+- Одна сессия захвата на источник; много карточек делят её.
+- Скрытые карточки/превью = пауза захвата и рендера. Без polling: события.
+- Минимум зависимостей, каждая обоснована; проверять лицензию (Slint Royalty-free 2.0: AboutSlint).
+- Privacy: захват только окна, выбранного пользователем, после явного действия; кадры не на диск и не в сеть; без инъекций в чужие процессы; без токенов и приватных API Discord; без обхода DRM; без доступа к микрофону и камере; без телеметрии.
+- Не беспокоить пользователя: никаких видимых GUI-окон и кражи фокуса без явного разрешения; GUI-тесты только off-screen, non-activating окна.
+- Никаких персональных данных в коде/доках/логах: плейсхолдеры «Участник 1», «Вы»; не логировать заголовки окон; без абсолютных пользовательских путей.
+- Click-through всегда имеет рабочий hotkey-выход; карточки не крадут фокус.
 - Never claim something is tested/working without running it; say "not verified" otherwise.
 
 ## Delegation rules
-Every task handed to an agent states: Task ID, owner (from `.claude/agents`), allowed files, acceptance criteria, verification commands.
-- Two agents never edit the same files.
-- Parallel code tasks run in separate git worktrees.
-- Shared manifests (Cargo.toml, package.json, tauri.conf.json, capabilities) and contracts (ts-rs types) are edited only by the assigned owner.
-- Reports include evidence (command output, measurements, file paths), not just conclusions.
-- Owner names in TASKS.md: product-research-architect, windows-rust-engineer, graphics-performance-engineer, product-designer, frontend-motion-engineer, rtc-integration-researcher, qa-security-engineer, build-release-engineer, team-lead, user.
+Каждая задача агенту содержит: Task ID, owner (из `.claude/agents`), allowed files, dependencies, acceptance criteria, verification commands, artifacts.
+- Два агента никогда не правят одни и те же файлы; общие манифесты (Cargo.toml, lockfile) правит только назначенный владелец.
+- Параллельные кодовые задачи идут в отдельных git worktrees.
+- Отчёты содержат доказательства (вывод команд, замеры, пути), не только выводы.
+- Во время работы писать RESULTS/notes и коммитить чекпоинты: прерванный агент не должен терять работу.
+- Owners: product-research-architect, windows-rust-engineer, graphics-performance-engineer, source-detection-engineer, product-designer, native-ui-engineer, effects-sync-architect, qa-security-engineer, build-release-engineer, team-lead, user.
 
 ## Design principles
-- Use palette tokens only (see assets/brand/README.md, DESIGN_SYSTEM.md when created); no hardcoded colors.
-- Compact density; Discord-grade quality, inspired not copied.
-- No neon, no glassmorphism, no oversized headings.
-- Motion under 300 ms; respect `prefers-reduced-motion`.
+Современное десктоп-приложение (ориентиры Discord Desktop, Linear, Raycast, современные Windows-приложения; вдохновление, не копия). Нейтральный графитовый фон, матовые поверхности, спокойный розовый акцент, Inter, аккуратные радиусы, компактные контролы, чёткая иерархия, качественные иконки, мягкие переходы, хорошая светлая тема. Токены: DESIGN_SYSTEM.md; хардкод цветов запрещён.
+Запрещено в основном UI: пиксельные шрифты, декоративные сетки, полностью бордовый UI, неоновые градиенты, glow, случайный glassmorphism, тяжёлые текстуры, маскоты-заполнители, космос, огромные маркетинговые заголовки, карточки в карточках, вид админки, AI-шаблонность. Пиксель-стиль только как пресет рамки «Pixel».
 
 ## Quality gates
-Definition of Done: PRODUCT.md (17 items). Before "done": fmt/clippy/typecheck/lint/tests pass, performance measured, evidence attached.
+Перед «готово»: fmt/clippy/test проходят, производительность измерена (CPU, GPU, RAM, VRAM), доказательства приложены, checker запущен. Цели (инженерные, не гарантии): idle RAM <=40 MB; 2 карточки <=100 MB; exe <=20 MB; idle CPU ~0%; захват 2 карточек <=1% CPU; 30 FPS по умолчанию (Eco 15, Quality до 60); старт <=1 с.
+Приоритет: первый рабочий EXE для теста в реальном звонке; новые концепт-документы не плодить.
 
 ## Links
-- [PRODUCT.md](PRODUCT.md), [ROADMAP.md](ROADMAP.md), [TASKS.md](TASKS.md)
-- [docs/adr](docs/adr/README.md), [docs/research](docs/research)
-- [assets/brand/README.md](assets/brand/README.md)
-- To be created: ARCHITECTURE.md, DESIGN_SYSTEM.md, PERFORMANCE.md, TEST_PLAN.md, SECURITY.md, KNOWN_ISSUES.md, CHANGELOG.md
+[PRODUCT.md](PRODUCT.md), [ROADMAP.md](ROADMAP.md), [TASKS.md](TASKS.md), [ARCHITECTURE.md](ARCHITECTURE.md), [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md), [KNOWN_ISSUES.md](KNOWN_ISSUES.md), [docs/adr](docs/adr/README.md), [docs/research](docs/research), [spikes/s01-capture/RESULTS.md](spikes/s01-capture/RESULTS.md), [spikes/s02-ui/RESULTS.md](spikes/s02-ui/RESULTS.md)
