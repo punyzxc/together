@@ -106,7 +106,7 @@ mod tests {
         assert_eq!(m.feed(&black, at(3000)), Some(ContentState::Blank));
         // Leaving Live (Paused/Lost) emits nothing.
         m.leave_live();
-        assert_eq!(m.report(), None);
+        assert_eq!(m.reported, ContentState::Blank);
         // Back to Live: re-evaluated from scratch; Ok is reported only now.
         assert_eq!(m.feed(&bright, at(4000)), Some(ContentState::Ok));
         assert_eq!(m.feed(&bright, at(4500)), None);
