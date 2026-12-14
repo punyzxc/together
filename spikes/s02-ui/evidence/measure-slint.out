@@ -1,6 +1,6 @@
 {
     "Name":  "slint",
-    "Exe":  "C:\\Users\\Дамекер\\Desktop\\Together\\spikes\\s02-ui\\slint-home\\target\\release\\slint-home.exe",
+    "Exe":  "<repo>\\spikes\\s02-ui\\slint-home\\target\\release\\slint-home.exe",
     "ExeBytes":  14396928,
     "Cores":  12,
     "FirstFrameMsRuns":  [

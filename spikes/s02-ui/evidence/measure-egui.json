@@ -1,6 +1,6 @@
 ﻿{
     "Name":  "egui",
-    "Exe":  "C:\\Users\\Дамекер\\Desktop\\Together\\spikes\\s02-ui\\egui-home\\target\\release\\egui-home.exe",
+    "Exe":  "<repo>\\spikes\\s02-ui\\egui-home\\target\\release\\egui-home.exe",
     "ExeBytes":  7088128,
     "Cores":  12,
     "FirstFrameMsRuns":  [
