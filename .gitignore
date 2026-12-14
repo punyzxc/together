@@ -33,3 +33,18 @@ desktop.ini
 
 # Claude Code local settings (agents in .claude/agents are tracked)
 .claude/settings.local.json
+
+# crew: local files
+.crew/
+.mcp.json
+.claude/skills/
+.claude/agents/analyst.md
+.claude/agents/builder.md
+.claude/agents/implementer.md
+.claude/agents/integrator.md
+.claude/agents/planner.md
+.claude/agents/reviewer.md
+.claude/agents/scout.md
+.codex/config.toml
+.agents/skills/
+

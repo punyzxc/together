@@ -1,0 +1,196 @@
+{
+  "areas": {
+    "contracts": [
+      "crates/together-core/**",
+      "contracts/**"
+    ],
+    "capture": [
+      "crates/together-capture/**",
+      "tools/capture-bench/**"
+    ],
+    "overlay": [
+      "crates/together-overlay/**"
+    ],
+    "detection": [
+      "crates/together-detect/**"
+    ],
+    "app": [
+      "app/**"
+    ],
+    "e2e": [
+      "tests/**"
+    ],
+    "infra": [
+      ".github/**",
+      "Cargo.toml",
+      "Cargo.lock",
+      "rust-toolchain.toml",
+      "installer/**"
+    ],
+    "design": [
+      "design/**",
+      "assets/**",
+      "DESIGN_SYSTEM.md"
+    ],
+    "research": [
+      "docs/research/**",
+      "spikes/**"
+    ],
+    "docs": [
+      "docs/**",
+      "PRODUCT.md",
+      "ROADMAP.md",
+      "TASKS.md",
+      "ARCHITECTURE.md",
+      "KNOWN_ISSUES.md",
+      "README.md"
+    ]
+  },
+  "check": [
+    {
+      "name": "privacy",
+      "run": "node .github/scripts/privacy-check.mjs"
+    },
+    {
+      "name": "fmt",
+      "run": "cargo fmt --all --check",
+      "when_exists": "Cargo.toml"
+    },
+    {
+      "name": "clippy",
+      "run": "cargo clippy --workspace --all-targets -- -D warnings",
+      "when_exists": "Cargo.toml",
+      "timeout_s": 1800
+    },
+    {
+      "name": "test",
+      "run": "cargo test --workspace",
+      "when_exists": "Cargo.toml",
+      "timeout_s": 1800
+    }
+  ],
+  "lease_minutes": 45,
+  "tiers": {
+    "high": {
+      "claude": "opus",
+      "codex": "gpt-6.1-sol"
+    },
+    "mid": {
+      "claude": "sonnet",
+      "codex": "gpt-6.1-terra"
+    },
+    "low": {
+      "claude": "haiku",
+      "codex": "gpt-6-luna"
+    }
+  },
+  "hosts": [
+    "claude",
+    "codex"
+  ],
+  "review": {
+    "approvals": 1,
+    "approvals_high": 1,
+    "fallback_minutes": 30
+  },
+  "event": null,
+  "stack": "rust-windows",
+  "scaffold": [],
+  "phase": "build",
+  "ecc": {
+    "enabled": false,
+    "version": "2.2.3",
+    "marketplace": "https://github.com/affaan-m/ECC.git",
+    "about": "Which ECC skills to use per role. ECC is an accelerator for Claude Code, not a protocol dependency: everything works without it.",
+    "roles": {
+      "common": [
+        "search-first",
+        "documentation-lookup",
+        "verification-loop",
+        "strategic-compact",
+        "gateguard",
+        "safety-guard"
+      ],
+      "planner": [
+        "plan-prd",
+        "product-lens",
+        "council",
+        "contract-first",
+        "api-design",
+        "market-research"
+      ],
+      "builder": [
+        "orch-add-feature",
+        "orch-fix-defect",
+        "tdd-workflow",
+        "build-fix",
+        "api-connector-builder"
+      ],
+      "reviewer": [
+        "orch-review",
+        "astra-review",
+        "silent-failure-hunter",
+        "security-review"
+      ],
+      "qa": [
+        "e2e-testing",
+        "browser-qa",
+        "ai-regression-testing"
+      ],
+      "demo": [
+        "ui-demo",
+        "frontend-slides",
+        "frontend-design-direction",
+        "investor-materials"
+      ],
+      "ops": [
+        "opensource-sanitizer",
+        "cost-report",
+        "harness-audit"
+      ]
+    },
+    "avoid": [
+      "multi-*",
+      "email-ops",
+      "chief-of-staff",
+      "messages-ops",
+      "social-publisher",
+      "dev-team",
+      "team-builder"
+    ]
+  },
+  "mcp": {
+    "context7": {
+      "enabled": false,
+      "about": "Up-to-date library and API documentation right in the agent's context. Enable this first.",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@upstash/context7-mcp"
+      ],
+      "env_from": []
+    },
+    "perplexity": {
+      "enabled": false,
+      "about": "Deep web search for kickoff: the idea, competitors, arguments for the pitch. Key: PERPLEXITY_API_KEY in the environment.",
+      "command": "npx",
+      "args": [
+        "-y",
+        "VERIFY-PACKAGE-NAME-BEFORE-ENABLING"
+      ],
+      "env_from": [
+        "PERPLEXITY_API_KEY"
+      ]
+    },
+    "playwright": {
+      "enabled": false,
+      "about": "A browser for QA and E2E of the demo path.",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@playwright/mcp"
+      ],
+      "env_from": []
+    }
+  }
+}
