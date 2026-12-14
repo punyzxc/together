@@ -17,8 +17,6 @@ publish = false
 windows = "0.62"
 serde = { version = "1", features = ["derive"] }
 together-core = { path = "crates/together-core" }
-together-capture = { path = "crates/together-capture" }
-together-overlay = { path = "crates/together-overlay" }
 
 [profile.release]
 lto = true
