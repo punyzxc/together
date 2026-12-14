@@ -146,7 +146,7 @@ export component MainWindow inherits Window {
     pure function notice-text(n: int) -> string {
         n == 1 ? Tr.notice-grab-failed : n == 2 ? Tr.notice-minimized : n == 3 ? Tr.notice-start-failed
         : n == 4 ? Tr.notice-need-region : n == 5 ? Tr.notice-need-source : n == 6 ? Tr.notice-overlay-failed
-        : n == 7 ? Tr.notice-window-gone : ""
+        : n == 7 ? Tr.notice-window-gone : n == 8 ? Tr.notice-hotkey-failed : ""
     }
     pure function state-text(s: SourceState) -> string {
         s == SourceState.live ? Tr.state-live : s == SourceState.paused ? Tr.state-paused
