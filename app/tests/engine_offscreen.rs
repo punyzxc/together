@@ -100,6 +100,14 @@ impl TestSource {
                     let _ = tx.send(0isize);
                     return;
                 };
+                // Hard safety rule: never show the window unless it really is off the desktop.
+                let mut r = RECT::default();
+                let _ = GetWindowRect(hwnd, &mut r);
+                if r.left < virtual_right() {
+                    let _ = DestroyWindow(hwnd);
+                    let _ = tx.send(0isize);
+                    return;
+                }
                 let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
                 SetTimer(Some(hwnd), 1, 33, None);
                 let _ = tx.send(hwnd.0 as isize);
@@ -113,16 +121,7 @@ impl TestSource {
             .recv_timeout(Duration::from_secs(5))
             .ok()
             .filter(|h| *h != 0)?;
-        let mut r = RECT::default();
-        // SAFETY: query on our own window.
-        unsafe {
-            let _ = GetWindowRect(HWND(hwnd as *mut _), &mut r);
-        }
-        // Hard safety rule: never proceed unless the window is really off the desktop.
-        assert!(
-            r.left >= virtual_right(),
-            "test window is not off-screen: {r:?}"
-        );
+        // The guard owns the window from here on: any later failure still closes it.
         Some(TestSource {
             hwnd,
             thread: Some(thread),
@@ -147,6 +146,18 @@ impl Drop for TestSource {
     }
 }
 
+/// One engine for the whole test process, used by one test at a time. A second `Engine` in the
+/// same process (sequentially, after the first was dropped) crashes with an access violation
+/// somewhere below the app (not investigated: the app creates exactly one engine).
+fn shared_engine() -> std::sync::MutexGuard<'static, Option<Engine>> {
+    static ENGINE: std::sync::OnceLock<std::sync::Mutex<Option<Engine>>> =
+        std::sync::OnceLock::new();
+    ENGINE
+        .get_or_init(|| std::sync::Mutex::new(Engine::new().ok()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
 fn wait_until(limit: Duration, mut f: impl FnMut() -> bool) -> bool {
     let t0 = Instant::now();
     while t0.elapsed() < limit {
@@ -158,6 +169,10 @@ fn wait_until(limit: Duration, mut f: impl FnMut() -> bool) -> bool {
     f()
 }
 
+fn offscreen(b: &together_overlay::CardBounds) -> bool {
+    b.x >= virtual_right()
+}
+
 fn is_window(h: isize) -> bool {
     // SAFETY: query on a handle value.
     unsafe { IsWindow(Some(HWND(h as *mut _))).as_bool() }
@@ -165,12 +180,10 @@ fn is_window(h: isize) -> bool {
 
 #[test]
 fn two_cards_receive_frames_then_stop_releases_everything() {
-    let mut engine = match Engine::new() {
-        Ok(e) => e,
-        Err(e) => {
-            eprintln!("SKIPPED: no usable GPU/overlay host ({e:?})");
-            return;
-        }
+    let mut guard = shared_engine();
+    let Some(engine) = guard.as_mut() else {
+        eprintln!("SKIPPED: no usable GPU/overlay host");
+        return;
     };
     let src = TestSource::spawn().expect("off-screen test window");
     let away = virtual_right() + 3000;
@@ -191,6 +204,14 @@ fn two_cards_receive_frames_then_stop_releases_everything() {
     let cards = engine.card_hwnds();
     assert_eq!(cards.len(), 2);
     assert!(cards.iter().all(|h| is_window(*h)));
+    assert!(
+        engine
+            .card_bounds()
+            .iter()
+            .all(|b| b.as_ref().is_some_and(offscreen)),
+        "cards are not off-screen: {:?}",
+        engine.card_bounds()
+    );
 
     // Both cards present frames and keep presenting (live update).
     assert!(
@@ -229,4 +250,104 @@ fn two_cards_receive_frames_then_stop_releases_everything() {
     assert!(engine.is_capturing());
     engine.stop_cards();
     assert!(!engine.is_capturing());
+}
+
+#[test]
+fn add_and_remove_a_card_keep_the_others_and_the_session() {
+    let mut guard = shared_engine();
+    let Some(engine) = guard.as_mut() else {
+        eprintln!("SKIPPED: no usable GPU/overlay host");
+        return;
+    };
+    let src = TestSource::spawn().expect("off-screen test window");
+    let away = virtual_right() + 3000;
+    let spec = |i: i32, r: RegionRect| CardSpec {
+        position: (away + i * 300, 100),
+        size: (160, 120),
+        region: r,
+    };
+    let q = |x, y| RegionRect::new(x, y, 0.5, 0.5).unwrap();
+    engine
+        .start_cards(src.hwnd, &[spec(0, q(0.0, 0.0)), spec(1, q(0.5, 0.0))])
+        .expect("start");
+    let session = engine.session_id().expect("session");
+    let (h0, h1) = (engine.card_hwnds()[0], engine.card_hwnds()[1]);
+    let b0 = engine.card_bounds()[0];
+    let b1 = engine.card_bounds()[1];
+
+    engine.add_card(&spec(2, q(0.0, 0.5))).expect("add");
+    let hw = engine.card_hwnds();
+    assert_eq!(hw.len(), 3);
+    assert_eq!((hw[0], hw[1]), (h0, h1), "existing cards were recreated");
+    assert_eq!(engine.card_bounds()[0], b0);
+    assert_eq!(engine.card_bounds()[1], b1);
+    assert_eq!(engine.session_id(), Some(session), "session was recreated");
+    assert!(wait_until(Duration::from_secs(8), || engine
+        .card_presented()
+        .iter()
+        .all(|n| *n > 0)));
+
+    // Remove the middle card: it is destroyed, the others stay untouched.
+    assert!(engine.remove_card(1));
+    assert!(!engine.remove_card(5));
+    let hw = engine.card_hwnds();
+    assert_eq!(hw.len(), 2);
+    assert_eq!(hw[0], h0);
+    assert_eq!(hw[1], engine.card_hwnds()[1]);
+    assert!(wait_until(Duration::from_secs(3), || !is_window(h1)));
+    assert_eq!(engine.card_bounds()[0], b0);
+    assert_eq!(engine.session_id(), Some(session));
+    assert!(engine.is_capturing());
+    engine.stop_cards();
+    assert!(engine.add_card(&spec(0, q(0.0, 0.0))).is_err());
+}
+
+#[test]
+fn still_is_grabbed_from_a_new_and_from_the_running_session() {
+    let mut guard = shared_engine();
+    let Some(engine) = guard.as_mut() else {
+        eprintln!("SKIPPED: no usable GPU/overlay host");
+        return;
+    };
+    let src = TestSource::spawn().expect("off-screen test window");
+    let (tx, rx) = mpsc::channel();
+    let t2 = tx.clone();
+    let _h = together::engine::spawn_still(&engine.gpu(), src.hwnd, move |r| {
+        let _ = t2.send(r);
+    })
+    .expect("spawn");
+    let still = rx
+        .recv_timeout(Duration::from_secs(6))
+        .expect("still result")
+        .expect("still ok");
+    assert_eq!((still.content.width, still.content.height), (640, 360));
+    assert!(still.pixels.width() <= 960);
+
+    // With cards running, the still comes from the same session (no second one starts).
+    let away = virtual_right() + 3000;
+    engine
+        .start_cards(
+            src.hwnd,
+            &[CardSpec {
+                position: (away, 100),
+                size: (160, 120),
+                region: RegionRect::new(0.0, 0.0, 0.5, 0.5).unwrap(),
+            }],
+        )
+        .expect("start");
+    let id = engine.session_id();
+    let t3 = tx.clone();
+    let _h2 = engine
+        .spawn_active_still(move |r| {
+            let _ = t3.send(r);
+        })
+        .expect("active still");
+    let again = rx
+        .recv_timeout(Duration::from_secs(6))
+        .expect("active still result")
+        .expect("active still ok");
+    assert_eq!(again.content.width, 640);
+    assert_eq!(engine.session_id(), id);
+    engine.stop_cards();
+    assert!(engine.spawn_active_still(|_| {}).is_none());
 }

@@ -1,4 +1,5 @@
-//! The global "leave click-through" hotkey (Ctrl+Alt+Shift+T).
+//! The global "leave click-through" hotkey: Ctrl+Alt+C, or Ctrl+Alt+Shift+C when the first is
+//! taken (settings contract defaults).
 //!
 //! Click-through is only ever enabled after [`ExitHotkey::register`] succeeded, so the user can
 //! always get the cards back. The hotkey lives on its own tiny thread with a message loop
@@ -20,20 +21,38 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 const HOTKEY_ID: i32 = 0x7467; // arbitrary, unique within this thread
-const KEY_T: u32 = b'T' as u32;
+const KEY_C: u32 = b'C' as u32;
+
+/// Combinations in order of preference, with their display label.
+fn candidates() -> [(HOT_KEY_MODIFIERS, &'static str); 2] {
+    [
+        (MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, "Ctrl+Alt+C"),
+        (
+            MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT,
+            "Ctrl+Alt+Shift+C",
+        ),
+    ]
+}
 
 pub struct ExitHotkey {
+    label: &'static str,
     thread_id: u32,
     join: Option<JoinHandle<()>>,
 }
 
 impl ExitHotkey {
+    /// The registered combination for display, e.g. `Ctrl+Alt+C`.
+    pub fn label(&self) -> &'static str {
+        self.label
+    }
+
     /// Registers the hotkey and calls `on_pressed` (on the hotkey thread) every time it fires.
     /// Fails (typically `ERROR_HOTKEY_ALREADY_REGISTERED`) when another app owns the combination.
     pub fn register(
         on_pressed: Arc<dyn Fn() + Send + Sync>,
     ) -> Result<ExitHotkey, windows::core::Error> {
-        let (ready_tx, ready_rx) = mpsc::channel::<Result<u32, windows::core::Error>>();
+        let (ready_tx, ready_rx) =
+            mpsc::channel::<Result<(u32, &'static str), windows::core::Error>>();
         let join = std::thread::Builder::new()
             .name("together-exit-hotkey".into())
             .spawn(move || {
@@ -42,12 +61,24 @@ impl ExitHotkey {
                 // published; RegisterHotKey/UnregisterHotKey are balanced on this thread.
                 unsafe {
                     let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
-                    let mods: HOT_KEY_MODIFIERS = MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT;
-                    if let Err(e) = RegisterHotKey(None, HOTKEY_ID, mods, KEY_T) {
-                        let _ = ready_tx.send(Err(e));
-                        return;
+                    let mut registered = None;
+                    let mut last_err = None;
+                    for (mods, label) in candidates() {
+                        match RegisterHotKey(None, HOTKEY_ID, mods, KEY_C) {
+                            Ok(()) => {
+                                registered = Some(label);
+                                break;
+                            }
+                            Err(e) => last_err = Some(e),
+                        }
                     }
-                    let _ = ready_tx.send(Ok(GetCurrentThreadId()));
+                    let Some(label) = registered else {
+                        let _ = ready_tx.send(Err(last_err.unwrap_or_else(|| {
+                            windows::core::Error::from(windows::Win32::Foundation::E_FAIL)
+                        })));
+                        return;
+                    };
+                    let _ = ready_tx.send(Ok((GetCurrentThreadId(), label)));
                     while GetMessageW(&mut msg, None, 0, 0).as_bool() {
                         if msg.message == WM_HOTKEY && msg.wParam.0 as i32 == HOTKEY_ID {
                             on_pressed();
@@ -58,7 +89,8 @@ impl ExitHotkey {
             })
             .map_err(|_| windows::core::Error::from(windows::Win32::Foundation::E_FAIL))?;
         match ready_rx.recv() {
-            Ok(Ok(thread_id)) => Ok(ExitHotkey {
+            Ok(Ok((thread_id, label))) => Ok(ExitHotkey {
+                label,
                 thread_id,
                 join: Some(join),
             }),

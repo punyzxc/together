@@ -67,7 +67,7 @@ strings! {
     set_click_through_title, "click-through-title", "Сквозные клики", "Click-through";
     set_click_through_desc, "click-through-desc", "Клики проходят сквозь карточки в окна под ними.", "Clicks pass through the cards to the windows below.";
     set_click_through_warn_title, "click-through-warn-title", "Карточки не принимают клики", "Cards ignore the mouse";
-    set_click_through_warn_body, "click-through-warn-body", "Чтобы вернуть управление, нажмите Ctrl+Alt+Shift+T или выключите переключатель.", "To get control back press Ctrl+Alt+Shift+T or switch this off.";
+    set_click_through_warn_body, "click-through-warn-body", "Чтобы вернуть управление, нажмите {hotkey} или выключите переключатель.", "To get control back press {hotkey} or switch this off.";
     set_paused_title, "paused-title", "Показ на паузе", "Capture is paused";
     set_paused_body, "paused-body", "Окно свёрнуто или не отдаёт кадры. Разверните его, и карточки оживут.", "The window is minimized or sends no frames. Restore it and the cards resume.";
     set_lost_title, "lost-title", "Окно закрыто", "Window closed";
@@ -97,7 +97,8 @@ strings! {
     set_notice_need_source, "notice-need-source", "Сначала выберите окно.", "Pick a window first.";
     set_notice_overlay_failed, "notice-overlay-failed", "Не удалось создать карточки.", "Could not create the cards.";
     set_notice_window_gone, "notice-window-gone", "Окно закрыто или недоступно. Карточки скрыты.", "The window was closed or is unavailable. Cards are hidden.";
-    set_notice_hotkey_failed, "notice-hotkey-failed", "Не удалось занять сочетание Ctrl+Alt+Shift+T, поэтому сквозные клики недоступны.", "Could not register Ctrl+Alt+Shift+T, so click-through is unavailable.";
+    set_notice_hotkey_failed, "notice-hotkey-failed", "Не удалось зарегистрировать глобальное сочетание клавиш для выхода из сквозных кликов, поэтому они недоступны. Возможно, оно занято другим приложением.", "Could not register the global shortcut that leaves click-through, so click-through is unavailable. Another app may be using it.";
+    set_close_notice, "close-notice", "Закрыть", "Dismiss";
     set_notice_title, "notice-title", "Внимание", "Heads up";
 
     set_settings_title, "settings-title", "Настройки", "Settings";
@@ -128,16 +129,20 @@ pub fn table() -> &'static [Entry] {
     TABLE
 }
 
-/// Fills the `Tr` global of `ui` with the strings of `lang`.
+/// Fills the `Tr` global of `ui` with the strings of `lang` (no hotkey known).
 pub fn apply(ui: &MainWindow, lang: Lang) {
+    apply_with_hotkey(ui, lang, None);
+}
+
+/// Like [`apply`], and fills the `{hotkey}` placeholder from the registered combination.
+pub fn apply_with_hotkey(ui: &MainWindow, lang: Lang, hotkey: Option<&str>) {
     let tr = ui.global::<Tr>();
+    let hk = hotkey.unwrap_or("-");
     for (e, set) in TABLE.iter().zip(SETTERS) {
-        set(
-            &tr,
-            SharedString::from(match lang {
-                Lang::Ru => e.ru,
-                Lang::En => e.en,
-            }),
-        );
+        let text = match lang {
+            Lang::Ru => e.ru,
+            Lang::En => e.en,
+        };
+        set(&tr, SharedString::from(text.replace("{hotkey}", hk)));
     }
 }

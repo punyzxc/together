@@ -4,7 +4,7 @@
 //! window watcher, hotkey) hand results over with `Weak::upgrade_in_event_loop`, so there is no
 //! polling anywhere. Window titles are never read or logged; HWNDs stay on the Rust side.
 
-use crate::engine::{capture_still, Engine, EngineError, EngineEvent};
+use crate::engine::{spawn_still, CardSpec, Engine, EngineError, EngineEvent, GrabHandle};
 use crate::exit_hotkey::ExitHotkey;
 use crate::i18n::{self, Lang};
 use crate::placement::{place_cards, Rect};
@@ -30,6 +30,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 const NOTICE_NONE: i32 = 0;
+const NOTICE_GRAB_FAILED: i32 = 1;
 const NOTICE_MINIMIZED: i32 = 2;
 const NOTICE_START_FAILED: i32 = 3;
 const NOTICE_NEED_REGION: i32 = 4;
@@ -51,6 +52,7 @@ struct App {
     regions: Vec<RegionRect>,
     cards_visible: bool,
     grab_seq: u64,
+    grab: Option<GrabHandle>,
     lang: Lang,
 }
 
@@ -183,8 +185,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let mut hotkey = None;
     if let Some(e) = engine.as_mut() {
         let sink_ui = weak.clone();
-        e.set_event_sink(Some(Arc::new(move |ev| {
-            let _ = sink_ui.upgrade_in_event_loop(move |_| on_engine_event(ev));
+        e.set_event_sink(Some(Arc::new(move |gen, ev| {
+            let _ = sink_ui.upgrade_in_event_loop(move |_| on_engine_event(gen, ev));
         })));
         let host = e.host();
         let hk_ui = weak.clone();
@@ -232,10 +234,14 @@ pub fn run() -> Result<(), slint::PlatformError> {
             regions: Vec::new(),
             cards_visible: false,
             grab_seq: 0,
+            grab: None,
             lang,
         });
     });
     refresh_sources();
+    with_app(|app, ui| {
+        i18n::apply_with_hotkey(ui, app.lang, app.hotkey.as_ref().map(|h| h.label()));
+    });
 
     ui.on_refresh_sources(refresh_sources);
     ui.on_select_source(select_source);
@@ -248,7 +254,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     ui.on_lang_changed(|i| {
         with_app(|app, ui| {
             app.lang = Lang::from_index(i);
-            i18n::apply(ui, app.lang);
+            i18n::apply_with_hotkey(ui, app.lang, app.hotkey.as_ref().map(|h| h.label()));
         });
     });
     ui.on_theme_changed(|m| {
@@ -314,13 +320,12 @@ fn on_source_event(ev: SourceEvent) {
 /// The picked window is gone: hide cards and forget the source.
 fn window_gone(app: &mut App, ui: &MainWindow) {
     stop_cards(app, ui);
+    cancel_grab(app, ui);
     app.selected = None;
     app.content = None;
-    app.grab_seq += 1;
     clear_regions(app, ui);
     ui.set_selected(-1);
     ui.set_source_ready(false);
-    ui.set_grabbing(false);
     ui.set_still(Image::default());
     ui.set_still_aspect(0.0);
     ui.set_source_state(UiState::Lost);
@@ -332,7 +337,20 @@ fn clear_regions(app: &mut App, _ui: &MainWindow) {
     app.region_model.set_vec(Vec::new());
 }
 
+/// Drops a grab that is no longer wanted (its session ends at once) and ignores its result.
+fn cancel_grab(app: &mut App, ui: &MainWindow) {
+    if let Some(g) = app.grab.take() {
+        g.cancel();
+    }
+    app.grab_seq += 1;
+    ui.set_grabbing(false);
+}
+
 fn stop_cards(app: &mut App, ui: &MainWindow) {
+    // A refresh that reads the running session dies with it.
+    if app.cards_visible {
+        cancel_grab(app, ui);
+    }
     if let Some(e) = app.engine.as_mut() {
         e.stop_cards();
     }
@@ -365,37 +383,36 @@ fn refresh_still() {
             ui.set_notice(NOTICE_NEED_SOURCE);
             return;
         };
-        if app.cards_visible {
-            // A session already runs: read its latest frame instead of starting a second one.
-            if let Some(r) = app.engine.as_ref().and_then(|e| e.still_from_active()) {
-                apply_still(app, ui, r.map_err(|e| e.notice_code()));
-                return;
-            }
-        }
         start_grab(app, ui, hwnd);
     });
 }
 
 fn start_grab(app: &mut App, ui: &MainWindow, hwnd: isize) {
+    cancel_grab(app, ui);
     let Some(engine) = app.engine.as_ref() else {
         ui.set_notice(NOTICE_START_FAILED);
         return;
     };
     app.grab_seq += 1;
     let seq = app.grab_seq;
-    ui.set_grabbing(true);
-    ui.set_notice(NOTICE_NONE);
-    let gpu = engine.gpu();
     let weak = app.ui.clone();
-    let spawned = std::thread::Builder::new()
-        .name("together-still".into())
-        .spawn(move || {
-            let r = capture_still(&gpu, hwnd).map_err(|e| e.notice_code());
-            let _ = weak.upgrade_in_event_loop(move |_| on_still(seq, r));
-        });
-    if spawned.is_err() {
-        ui.set_grabbing(false);
-        ui.set_notice(NOTICE_START_FAILED);
+    let done = move |r: Result<Still, EngineError>| {
+        let r = r.map_err(|e| e.notice_code());
+        let _ = weak.upgrade_in_event_loop(move |_| on_still(seq, r));
+    };
+    // With cards visible a session already runs on this window: read it, never start a second.
+    let handle = if app.cards_visible {
+        engine.spawn_active_still(done)
+    } else {
+        spawn_still(&engine.gpu(), hwnd, done)
+    };
+    match handle {
+        Some(h) => {
+            app.grab = Some(h);
+            ui.set_grabbing(true);
+            ui.set_notice(NOTICE_NONE);
+        }
+        None => ui.set_notice(NOTICE_START_FAILED),
     }
 }
 
@@ -404,6 +421,7 @@ fn on_still(seq: u64, r: Result<Still, i32>) {
         if seq != app.grab_seq {
             return; // a newer grab or a source change superseded this one
         }
+        app.grab = None;
         ui.set_grabbing(false);
         apply_still(app, ui, r);
     });
@@ -440,9 +458,62 @@ fn region_drawn(x0: f32, y0: f32, x1: f32, y1: f32) {
         }
         sync_regions(app);
         if app.cards_visible {
-            show_cards_inner(app, ui);
+            // Only the new card is added; running cards keep their place and size.
+            let spec = card_specs(app, ui, content, app.regions.len() - 1..);
+            let ok = match (app.engine.as_mut(), spec.first()) {
+                (Some(e), Some(s)) => e.add_card(s),
+                _ => Err(EngineError::NoSession),
+            };
+            if let Err(e) = ok {
+                app.regions.pop();
+                sync_regions(app);
+                ui.set_notice(e.notice_code());
+            }
         }
     });
+}
+
+/// Specs (initial size and a free position) for the regions in `range`.
+fn card_specs(
+    app: &App,
+    ui: &MainWindow,
+    content: ContentSize,
+    range: std::ops::RangeFrom<usize>,
+) -> Vec<CardSpec> {
+    let regions = &app.regions[range];
+    let sizes: Vec<(u32, u32)> = regions
+        .iter()
+        .map(|r| {
+            let px = region_pixels(*r, content)
+                .map_or((regions::MIN_REGION_PX, regions::MIN_REGION_PX), |p| {
+                    (p.width, p.height)
+                });
+            regions::initial_card_size(px)
+        })
+        .collect();
+    let (work, main) = work_area_and_main(ui);
+    let occupied: Vec<Rect> = app.engine.as_ref().map_or_else(Vec::new, |e| {
+        e.card_bounds()
+            .into_iter()
+            .flatten()
+            .map(|b| Rect {
+                left: b.x,
+                top: b.y,
+                right: b.x + b.width as i32,
+                bottom: b.y + b.height as i32,
+            })
+            .collect()
+    });
+    let pos = place_cards(work, main, &occupied, &sizes);
+    regions
+        .iter()
+        .zip(sizes.iter().zip(pos))
+        .map(|(r, (s, p))| CardSpec {
+            position: p,
+            size: *s,
+            region: *r,
+        })
+        .collect()
 }
 
 fn remove_region(i: i32) {
@@ -456,9 +527,8 @@ fn remove_region(i: i32) {
         if app.cards_visible {
             if app.regions.is_empty() {
                 stop_cards(app, ui);
-                ui.set_source_state(UiState::None);
-            } else {
-                show_cards_inner(app, ui);
+            } else if let Some(e) = app.engine.as_mut() {
+                e.remove_card(i); // the other cards keep their place and size
             }
         }
     });
@@ -487,37 +557,26 @@ fn show_cards_inner(app: &mut App, ui: &MainWindow) {
         ui.set_notice(NOTICE_NEED_SOURCE);
         return;
     };
+    // A snapshot grab owns the only session on this window: wait for it, never start a second.
+    if ui.get_grabbing() {
+        return;
+    }
     if app.regions.is_empty() {
         ui.set_notice(NOTICE_NEED_REGION);
         return;
     }
-    let (Some(engine), Some(content)) = (app.engine.as_mut(), app.content) else {
+    if app.engine.is_none() {
         ui.set_notice(NOTICE_START_FAILED);
         return;
+    }
+    let Some(content) = app.content else {
+        ui.set_notice(NOTICE_GRAB_FAILED); // no snapshot yet and none in progress
+        return;
     };
-    let sizes: Vec<(u32, u32)> = app
-        .regions
-        .iter()
-        .map(|r| {
-            let px = region_pixels(*r, content)
-                .map_or((regions::MIN_REGION_PX, regions::MIN_REGION_PX), |p| {
-                    (p.width, p.height)
-                });
-            regions::initial_card_size(px)
-        })
-        .collect();
-    let (work, main) = work_area_and_main(ui);
-    let pos = place_cards(work, main, &sizes);
-    let specs: Vec<crate::engine::CardSpec> = app
-        .regions
-        .iter()
-        .zip(sizes.iter().zip(pos))
-        .map(|(r, (s, p))| crate::engine::CardSpec {
-            position: p,
-            size: *s,
-            region: *r,
-        })
-        .collect();
+    let specs = card_specs(app, ui, content, 0..);
+    let Some(engine) = app.engine.as_mut() else {
+        return;
+    };
     match engine.start_cards(hwnd, &specs) {
         Ok(()) => {
             app.cards_visible = true;
@@ -546,10 +605,11 @@ fn hide_cards() {
     with_app(stop_cards);
 }
 
-fn on_engine_event(ev: EngineEvent) {
+fn on_engine_event(gen: u64, ev: EngineEvent) {
     with_app(|app, ui| {
-        if !app.cards_visible {
-            return; // late event of a session that was already stopped
+        let current = app.engine.as_ref().and_then(|e| e.session_id());
+        if !app.cards_visible || current != Some(gen) {
+            return; // late event of a session that was stopped or replaced
         }
         match ev {
             EngineEvent::State(SourceState::Live) => {

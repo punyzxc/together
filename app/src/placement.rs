@@ -18,10 +18,16 @@ impl Rect {
 const GAP: i32 = 12;
 
 /// Positions (top-left) for cards of `sizes`, flowing in columns from the right edge of `work`
-/// downwards. Avoids `avoid` (the main window) and earlier cards. Cards that do not fit are
+/// downwards. Avoids `avoid` (the main window), `occupied` (cards already on screen) and
+/// earlier cards. Cards that do not fit are
 /// clamped inside `work`, overlapping rather than leaving the monitor.
-pub fn place_cards(work: Rect, avoid: Rect, sizes: &[(u32, u32)]) -> Vec<(i32, i32)> {
-    let mut placed: Vec<Rect> = Vec::new();
+pub fn place_cards(
+    work: Rect,
+    avoid: Rect,
+    occupied: &[Rect],
+    sizes: &[(u32, u32)],
+) -> Vec<(i32, i32)> {
+    let mut placed: Vec<Rect> = occupied.to_vec();
     let mut out = Vec::new();
     let mut col_right = work.right - GAP;
     let mut y = work.top + GAP;
@@ -92,7 +98,7 @@ mod tests {
             bottom: 800,
         };
         let sizes = vec![(320, 180); 8];
-        let pos = place_cards(WORK, main, &sizes);
+        let pos = place_cards(WORK, main, &[], &sizes);
         assert_eq!(pos.len(), 8);
         let rects: Vec<Rect> = pos
             .iter()

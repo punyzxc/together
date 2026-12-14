@@ -156,6 +156,7 @@ export component MainWindow inherits Window {
     property <string> badge-text: state-text(root.source-state);
 
     // Keep std-widgets palette (AboutSlint artwork) in sync with the app theme.
+    init => { Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light; }
     changed dark-theme => { Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light; }
     property <bool> dark-theme: Theme.dark;
 
@@ -195,7 +196,7 @@ export component MainWindow inherits Window {
                 if root.notice != 0: Banner {
                     tone: Tone.warning; icon: Icons.triangle-exclamation-point;
                     title: Tr.notice-title; body: root.notice-text(root.notice);
-                    IconButton { icon: Icons.x; label: "x"; small: true; clicked => { root.dismiss-notice(); } }
+                    IconButton { icon: Icons.x; label: Tr.close-notice; small: true; clicked => { root.dismiss-notice(); } }
                 }
 
                 // ---------------- Главная ----------------
@@ -214,7 +215,7 @@ export component MainWindow inherits Window {
                             spacing: Theme.space-2;
                             if !root.cards-visible: Button {
                                 kind: ButtonKind.primary; has-icon: true; icon: Icons.eye; text: Tr.show-cards;
-                                enabled: root.source-ready && root.regions.length > 0;
+                                enabled: root.source-ready && !root.grabbing && root.regions.length > 0;
                                 clicked => { root.show-cards(); }
                             }
                             if root.cards-visible: Button {
@@ -303,7 +304,7 @@ export component MainWindow inherits Window {
                                 Rectangle { horizontal-stretch: 1; }
                                 if !root.cards-visible: Button {
                                     kind: ButtonKind.primary; has-icon: true; icon: Icons.eye; text: Tr.show-cards;
-                                    enabled: root.source-ready && root.regions.length > 0;
+                                    enabled: root.source-ready && !root.grabbing && root.regions.length > 0;
                                     clicked => { root.show-cards(); }
                                 }
                                 if root.cards-visible: Button { has-icon: true; icon: Icons.eye-off; text: Tr.hide-cards; clicked => { root.hide-cards(); } }
