@@ -1,3 +1,4 @@
+use crate::content_state::{ContentMonitor, ContentState};
 use crate::device::GpuDevice;
 use crate::error::{CaptureError, Result};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -76,6 +77,9 @@ pub enum CaptureEvent {
     StateChanged(SourceState),
     /// The content size of the source changed (the frame pool was recreated).
     ContentSizeChanged(ContentSize),
+    /// The region became blank (black for a while: camera off or protected content) or
+    /// shows content again. Only emitted while the source is Live.
+    ContentStateChanged(ContentState),
 }
 
 /// The newest captured frame in a texture owned by the capture session.
@@ -531,9 +535,22 @@ fn worker_main(inner: Arc<Inner>, cmd: Receiver<Command>, ready: Sender<Result<(
         inner.set_state(SourceState::Paused);
     }
     // Stop (or a dropped sender) ends the loop; a timeout runs the low-frequency state check.
+    let mut monitor = ContentMonitor::new();
     while let Err(RecvTimeoutError::Timeout) = cmd.recv_timeout(inner.config.check_interval) {
         inner.check();
+        let frame = {
+            let l = lock(&inner.latest);
+            if l.state == SourceState::Live {
+                l.snapshot.clone()
+            } else {
+                None
+            }
+        };
+        if let Some(cs) = monitor.tick(&inner.gpu, frame.as_ref()) {
+            inner.emit(CaptureEvent::ContentStateChanged(cs));
+        }
     }
+    drop(monitor);
     let _ = s.pool.RemoveFrameArrived(s.frame_token);
     let _ = s.item.RemoveClosed(s.closed_token);
     let _ = s.session.Close();
