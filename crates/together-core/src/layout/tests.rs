@@ -281,3 +281,97 @@ fn restore_150_dpi_monitor_clamps_in_physical_pixels() {
     let out = restore(&[saved], &[mon(1, wa, 1.5, true)]);
     assert_eq!(out[0].rect, Rect::new(2080, 1170, 480, 270));
 }
+
+/// All visible cards lie inside `area` and no two overlap.
+fn assert_clean(out: &[CardRect], area: Rect, what: &str) {
+    let vis: Vec<_> = out.iter().filter(|c| c.visible).collect();
+    for c in &vis {
+        assert!(area.contains(&c.rect), "{what}: outside {:?}", c.rect);
+        assert!(c.rect.w >= 1 && c.rect.h >= 1, "{what}: empty");
+    }
+    for (i, a) in vis.iter().enumerate() {
+        for b in &vis[i + 1..] {
+            let (p, q) = (a.rect, b.rect);
+            let overlap =
+                p.x < q.right() && q.x < p.right() && p.y < q.bottom() && q.y < p.bottom();
+            assert!(!overlap, "{what}: {p:?} overlaps {q:?}");
+        }
+    }
+}
+
+#[test]
+fn presets_never_overlap_or_leave_the_work_area() {
+    for dpi in [1.0, 1.5] {
+        for n in [1u64, 2, 4, 10, 30] {
+            let cards: Vec<_> = (1..=n).map(|i| card(i, 640, 360)).collect();
+            for p in [
+                Preset::Vertical,
+                Preset::Horizontal,
+                Preset::Compact,
+                Preset::OnlyOther,
+            ] {
+                let out = apply_preset(p, &cards, &[mon(1, WA, dpi, true)]);
+                assert_eq!(out.len(), cards.len());
+                assert_clean(&out, WA, &format!("{p:?} n={n} dpi={dpi}"));
+            }
+        }
+    }
+}
+
+#[test]
+fn mixed_aspects_do_not_overlap() {
+    let cards = vec![
+        card(1, 640, 360),
+        card(2, 400, 400),
+        card(3, 300, 500),
+        card(4, 800, 300),
+        card(5, 640, 360),
+        card(6, 400, 400),
+    ];
+    for p in [Preset::Vertical, Preset::Horizontal, Preset::Compact] {
+        let out = apply_preset(p, &cards, &[mon(1, WA, 1.0, true)]);
+        assert_clean(&out, WA, &format!("{p:?}"));
+    }
+}
+
+#[test]
+fn ten_vertical_cards_fit_one_column_with_gaps() {
+    let cards: Vec<_> = (1..=10).map(|i| card(i, 640, 360)).collect();
+    let out = apply_preset(Preset::Vertical, &cards, &[mon(1, WA, 1.0, true)]);
+    assert!(out.iter().all(|c| c.rect.x == out[0].rect.x));
+    assert!(out[9].rect.bottom() <= 1080 - 16);
+    assert!(out[0].rect.w >= 96);
+}
+
+#[test]
+fn thirty_vertical_cards_wrap_instead_of_collapsing() {
+    let cards: Vec<_> = (1..=30).map(|i| card(i, 640, 360)).collect();
+    let out = apply_preset(Preset::Vertical, &cards, &[mon(1, WA, 1.0, true)]);
+    assert!(out.iter().all(|c| c.rect.w >= 96));
+    assert!(out.iter().any(|c| c.rect.x < out[0].rect.x));
+}
+
+#[test]
+fn free_keeps_card_on_its_own_monitor() {
+    let left = Rect::new(-1920, 0, 1920, 1080);
+    let mut c = card(1, 320, 180);
+    c.monitor = 2;
+    c.rect = Rect::new(-1500, 100, 320, 180);
+    let mut gone = card(2, 320, 180);
+    gone.monitor = 7;
+    gone.rect = Rect::new(-5000, 100, 320, 180);
+    let out = apply_preset(
+        Preset::Free,
+        &[c, gone],
+        &[mon(1, WA, 1.0, true), mon(2, left, 1.0, false)],
+    );
+    assert_eq!((out[0].monitor, out[0].rect), (2, c.rect));
+    assert_eq!(out[1].monitor, 1);
+    assert!(WA.contains(&out[1].rect));
+}
+
+#[test]
+fn rect_edges_saturate() {
+    let r = Rect::new(i32::MAX, i32::MAX, 10, 10);
+    assert_eq!((r.right(), r.bottom()), (i32::MAX, i32::MAX));
+}

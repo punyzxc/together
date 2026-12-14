@@ -18,7 +18,11 @@
 //! | `OnlyOther` | 16     | -   | 320        | first non-own card centred, all other cards hidden |
 //! | `Free`/`Custom` | -  | -   | unchanged  | rectangles kept, only clamped into the work area |
 //!
-//! If `Vertical`/`Horizontal` overflow the work area, all cards shrink by the same factor.
+//! Overflow rule: if `Vertical`/`Horizontal` do not fit in one column/row, the card width
+//! shrinks (cards **and** gaps counted) down to `MIN_CARD_WIDTH` (96 px at 100 %); below that
+//! the cards wrap into a further column (leftwards) or row (downwards). `Compact` never
+//! shrinks, it only wraps. Aspect is preserved. `Free`/`Custom` keep each card on its own
+//! monitor (a missing monitor sends it to the primary) and only clamp.
 //! Example, 1920x1080, two 16:9 cards: `Vertical` gives `(1584,16,320,180)` and
 //! `(1584,204,320,180)`; `Horizontal` gives `(16,16,320,180)` and `(344,16,320,180)`;
 //! `Compact` gives `(1720,8,192,108)` and `(1720,120,192,108)`.
@@ -35,6 +39,8 @@ pub const COMPACT_MARGIN: i32 = 8;
 pub const COMPACT_GAP: i32 = 4;
 /// Card width for the compact preset, in px at 100 % DPI.
 pub const COMPACT_WIDTH: i32 = 192;
+/// Smallest card width a flow preset shrinks to before it wraps, in px at 100 % DPI.
+pub const MIN_CARD_WIDTH: i32 = 96;
 /// Snap distance in px at 100 % DPI.
 pub const SNAP_THRESHOLD: i32 = 12;
 
@@ -54,10 +60,10 @@ impl Rect {
         Self { x, y, w, h }
     }
     pub const fn right(&self) -> i32 {
-        self.x + self.w
+        self.x.saturating_add(self.w)
     }
     pub const fn bottom(&self) -> i32 {
-        self.y + self.h
+        self.y.saturating_add(self.h)
     }
     /// True if the rectangle has a positive area.
     pub const fn is_valid(&self) -> bool {
@@ -188,8 +194,18 @@ pub fn apply_preset(preset: Preset, cards: &[CardRect], monitors: &[Monitor]) ->
 
     match preset {
         Preset::Free | Preset::Custom => {
-            for c in out.iter_mut().filter(|c| c.visible) {
-                c.rect = fit_into(c.rect, &area);
+            for (o, orig) in out.iter_mut().zip(cards) {
+                o.monitor = orig.monitor;
+                if !o.visible {
+                    continue;
+                }
+                // Keep the card on its own monitor; only a missing monitor sends it to the primary.
+                let target = monitors
+                    .iter()
+                    .find(|m| m.id == orig.monitor && m.rect.is_valid())
+                    .unwrap_or(mon);
+                o.rect = fit_into(o.rect, &target.rect);
+                o.monitor = target.id;
             }
         }
         Preset::OnlyOther => {
@@ -212,67 +228,97 @@ pub fn apply_preset(preset: Preset, cards: &[CardRect], monitors: &[Monitor]) ->
                 }
             }
         }
-        Preset::Vertical | Preset::Horizontal => {
-            let (m, g, w0) = (scaled(MARGIN, s), scaled(GAP, s), scaled(CARD_WIDTH, s));
-            let vertical = preset == Preset::Vertical;
-            let idx: Vec<usize> = (0..out.len()).filter(|&i| out[i].visible).collect();
-            let n = idx.len() as i32;
-            if n == 0 {
-                return out;
-            }
-            // Natural extent along the main axis.
-            let heights: Vec<i32> = idx
-                .iter()
-                .map(|&i| height_for(w0, aspect(&out[i].rect)))
-                .collect();
-            let main_total = if vertical {
-                heights.iter().sum::<i32>()
-            } else {
-                w0 * n
-            } + g * (n - 1);
-            let avail_main = if vertical { area.h } else { area.w } - 2 * m;
-            let max_cross = *heights.iter().max().unwrap_or(&1);
-            let avail_cross = if vertical { area.w } else { area.h } - 2 * m;
-            let cross_need = if vertical { w0 } else { max_cross };
-            let f = (avail_main as f32 / main_total as f32)
-                .min(avail_cross as f32 / cross_need as f32)
-                .clamp(0.0, 1.0);
-            let mut cursor = if vertical { area.y + m } else { area.x + m };
-            for &i in &idx {
-                let w = ((w0 as f32 * f).floor() as i32).max(1);
-                let h = height_for(w, aspect(&out[i].rect));
-                out[i].rect = if vertical {
-                    Rect::new(area.right() - m - w, cursor, w, h)
-                } else {
-                    Rect::new(cursor, area.y + m, w, h)
-                };
-                cursor += (if vertical { h } else { w }) + g;
-            }
-            for &i in &idx {
-                out[i].rect = fit_into(out[i].rect, &area);
-            }
-        }
+        Preset::Vertical => column_flow(
+            &mut out,
+            &area,
+            (scaled(MARGIN, s), scaled(GAP, s)),
+            (scaled(CARD_WIDTH, s), scaled(MIN_CARD_WIDTH, s)),
+        ),
         Preset::Compact => {
-            let (m, g, w0) = (
-                scaled(COMPACT_MARGIN, s),
-                scaled(COMPACT_GAP, s),
-                scaled(COMPACT_WIDTH, s),
-            );
-            let w = w0.min((area.w - 2 * m).max(1));
-            let mut col_x = area.right() - m - w;
-            let mut y = area.y + m;
-            for c in out.iter_mut().filter(|c| c.visible) {
-                let h = height_for(w, aspect(&c.rect));
-                if y + h > area.bottom() - m && y > area.y + m {
-                    y = area.y + m;
-                    col_x -= w + g;
-                }
-                c.rect = fit_into(Rect::new(col_x, y, w, h), &area);
-                y += h + g;
-            }
+            let w = scaled(COMPACT_WIDTH, s);
+            column_flow(
+                &mut out,
+                &area,
+                (scaled(COMPACT_MARGIN, s), scaled(COMPACT_GAP, s)),
+                (w, w),
+            )
         }
+        Preset::Horizontal => row_flow(
+            &mut out,
+            &area,
+            (scaled(MARGIN, s), scaled(GAP, s)),
+            (scaled(CARD_WIDTH, s), scaled(MIN_CARD_WIDTH, s)),
+        ),
     }
     out
+}
+
+/// Stacks visible cards top to bottom in columns anchored at the right edge.
+///
+/// Width starts at `w0`. If one column does not fit (cards **and** gaps), the width shrinks
+/// until it does, but never below `wmin`; below that the stack wraps into a new column to the
+/// left instead. Cards never overlap while the columns fit into the work area.
+fn column_flow(out: &mut [CardRect], area: &Rect, (m, g): (i32, i32), (w0, wmin): (i32, i32)) {
+    let idx: Vec<usize> = (0..out.len()).filter(|&i| out[i].visible).collect();
+    if idx.is_empty() {
+        return;
+    }
+    let asp: Vec<f32> = idx.iter().map(|&i| aspect(&out[i].rect)).collect();
+    let avail = area.h - 2 * m;
+    let n = idx.len() as i32;
+    let total = |w: i32| asp.iter().map(|&a| height_for(w, a)).sum::<i32>() + g * (n - 1);
+    let wmax = w0.min((area.w - 2 * m).max(1));
+    let wmin = wmin.min(wmax).max(1);
+    let mut w = wmax;
+    while w > wmin && total(w) > avail {
+        w -= 1;
+    }
+    let mut col_x = area.right() - m - w;
+    let mut y = area.y + m;
+    for (k, &i) in idx.iter().enumerate() {
+        let h = height_for(w, asp[k]);
+        if y + h > area.bottom() - m && y > area.y + m {
+            y = area.y + m;
+            col_x -= w + g;
+        }
+        out[i].rect = fit_into(Rect::new(col_x, y, w, h), area);
+        y += h + g;
+    }
+}
+
+/// Lays visible cards left to right in rows anchored at the top edge.
+///
+/// Width starts at `w0` and shrinks (gaps included in the budget) until one row fits, but never
+/// below `wmin`; below that the row wraps into a new row below (height of the tallest card of
+/// the previous row plus the gap).
+fn row_flow(out: &mut [CardRect], area: &Rect, (m, g): (i32, i32), (w0, wmin): (i32, i32)) {
+    let idx: Vec<usize> = (0..out.len()).filter(|&i| out[i].visible).collect();
+    if idx.is_empty() {
+        return;
+    }
+    let asp: Vec<f32> = idx.iter().map(|&i| aspect(&out[i].rect)).collect();
+    let n = idx.len() as i32;
+    let fit_w = (area.w - 2 * m - g * (n - 1)) / n;
+    let cap_h = asp
+        .iter()
+        .map(|&a| ((area.h - 2 * m).max(1) as f32 * a).floor() as i32)
+        .min()
+        .unwrap_or(w0);
+    let wmax = w0.min(cap_h).min((area.w - 2 * m).max(1)).max(1);
+    let wmin = wmin.min(wmax).max(1);
+    let w = fit_w.clamp(wmin, wmax);
+    let (mut x, mut y, mut row_h) = (area.x + m, area.y + m, 0);
+    for (k, &i) in idx.iter().enumerate() {
+        let h = height_for(w, asp[k]);
+        if x + w > area.right() - m && x > area.x + m {
+            x = area.x + m;
+            y += row_h + g;
+            row_h = 0;
+        }
+        out[i].rect = fit_into(Rect::new(x, y, w, h), area);
+        x += w + g;
+        row_h = row_h.max(h);
+    }
 }
 
 /// Snaps a dragged `rect` (size unchanged) to the edges of `work_area` and of `others`.
