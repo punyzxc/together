@@ -1,0 +1,32 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/together-core",
+  "crates/together-capture",
+  "crates/together-overlay",
+  "tools/capture-bench",
+]
+exclude = ["spikes"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace.dependencies]
+windows = "0.62"
+serde = { version = "1", features = ["derive"] }
+together-core = { path = "crates/together-core" }
+together-capture = { path = "crates/together-capture" }
+together-overlay = { path = "crates/together-overlay" }
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+opt-level = 3
+
+[profile.release-small]
+inherits = "release"
+opt-level = "z"
