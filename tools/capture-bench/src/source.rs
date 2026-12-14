@@ -3,7 +3,7 @@
 //! (resize / minimize / close); the child never touches any other window.
 
 use crate::offscreen::{fully_offscreen, window_rect};
-use crate::pattern::{encode, Strip, CELLS, STRIP_A, STRIP_B};
+use crate::pattern::{encode, Strip, BARS, CELLS, STRIP_A, STRIP_B};
 use std::time::{Duration, Instant};
 use windows::core::w;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -15,9 +15,6 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-const BARS: [u32; 8] = [
-    0xFFFFFF, 0xFFFF00, 0x00FFFF, 0x00FF00, 0xFF00FF, 0xFF0000, 0x0000FF, 0x808080,
-];
 /// Hard self-exit so a stuck test can never outlive its time budget.
 const WATCHDOG: Duration = Duration::from_secs(50);
 
@@ -314,10 +311,8 @@ unsafe fn message_loop(hwnd: HWND, solid: bool, d3d: bool) {
                     p.present(px, *w as u32, *h as u32);
                 }
             }
-            let r = if d3d {
-                Ok(())
-            } else {
-                BitBlt(
+            if !d3d {
+                let _ = BitBlt(
                     hdc_win,
                     0,
                     0,
@@ -327,13 +322,6 @@ unsafe fn message_loop(hwnd: HWND, solid: bool, d3d: bool) {
                     0,
                     0,
                     SRCCOPY,
-                )
-            };
-            if counter == 0 || counter == 60 {
-                eprintln!(
-                    "SRC frame {counter}: {w}x{h} bitblt_ok={} dib_px0={:#x}",
-                    r.is_ok(),
-                    px[0]
                 );
             }
         }

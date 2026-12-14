@@ -219,8 +219,13 @@ impl Inner {
         // SAFETY: valid out pointer.
         unsafe { src.GetDesc(&mut desc) };
         let tex_size = ContentSize::new(desc.Width, desc.Height);
+        if content.width > tex_size.width || content.height > tex_size.height {
+            // The window grew: this frame still lives in the old, smaller surface (its content
+            // would not fit). The pool was recreated above; the next frame is complete.
+            return;
+        }
 
-        let snapshot = {
+        let (snapshot, content_changed) = {
             let mut l = lock(&self.latest);
             let reuse = l.persist.as_ref().is_some_and(|p| p.size == tex_size);
             if !reuse {
@@ -241,12 +246,13 @@ impl Inner {
                 generation,
             };
             l.snapshot = Some(snap.clone());
+            let changed = l.content != content && !l.content.is_empty();
             l.content = content;
             l.last_frame = Instant::now();
-            snap
+            (snap, changed)
         };
         drop(frame);
-        if size_changed {
+        if content_changed {
             self.emit(CaptureEvent::ContentSizeChanged(content));
         }
         self.set_state(SourceState::Live);
@@ -426,11 +432,6 @@ impl Drop for ComGuard {
     }
 }
 
-/// The free-threaded frame pool is used from the FrameArrived callback thread.
-struct AgilePool(Direct3D11CaptureFramePool);
-// SAFETY: created with `CreateFreeThreaded`; TryGetNextFrame/Recreate may be called from any thread.
-unsafe impl Send for AgilePool {}
-
 struct Setup {
     pool: Direct3D11CaptureFramePool,
     session: GraphicsCaptureSession,
@@ -460,13 +461,19 @@ fn setup(inner: &Arc<Inner>) -> Result<Setup> {
     }
 
     let frame_token = {
-        let (inner, pool2) = (inner.clone(), AgilePool(pool.clone()));
+        let inner = inner.clone();
         let pool_size = Mutex::new(size);
+        // The pool comes from the handler's `sender` argument: capturing a clone of it would
+        // make a reference cycle (pool -> handler -> pool).
         pool.FrameArrived(
-            &TypedEventHandler::<Direct3D11CaptureFramePool, IInspectable>::new(move |_, _| {
-                inner.on_frame_arrived(&pool2.0, &mut lock(&pool_size));
-                Ok(())
-            }),
+            &TypedEventHandler::<Direct3D11CaptureFramePool, IInspectable>::new(
+                move |sender, _| {
+                    if let Some(pool) = sender.as_ref() {
+                        inner.on_frame_arrived(pool, &mut lock(&pool_size));
+                    }
+                    Ok(())
+                },
+            ),
         )?
     };
     let closed_token = {

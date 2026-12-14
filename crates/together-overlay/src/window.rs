@@ -211,7 +211,35 @@ pub(crate) fn create_card_window(
             None,
         )?;
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, Arc::into_raw(shared.clone()) as isize);
+        strip_dwm_decoration(hwnd);
         Ok(hwnd)
+    }
+}
+
+/// Asks DWM not to draw non-client decoration (border/shadow) or round the corners: the card
+/// shape is drawn by our shader. Failures are ignored (older Windows builds lack the attribute).
+/// What DWM really draws around such a window on screen is not verified by the off-screen tests.
+fn strip_dwm_decoration(hwnd: HWND) {
+    use windows::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMNCRP_DISABLED, DWMWA_NCRENDERING_POLICY,
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+    };
+    let policy = DWMNCRP_DISABLED;
+    let corner = DWMWCP_DONOTROUND;
+    // SAFETY: each pointer refers to a live local of the size passed alongside it.
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_NCRENDERING_POLICY,
+            (&policy as *const windows::Win32::Graphics::Dwm::DWMNCRENDERINGPOLICY).cast(),
+            std::mem::size_of_val(&policy) as u32,
+        );
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            (&corner as *const windows::Win32::Graphics::Dwm::DWM_WINDOW_CORNER_PREFERENCE).cast(),
+            std::mem::size_of_val(&corner) as u32,
+        );
     }
 }
 

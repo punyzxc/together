@@ -3,6 +3,7 @@
 //!
 //! Usage: `capture-bench run [--metrics-secs N]` (orchestrator) or `capture-bench source ...` (internal).
 
+mod fgwatch;
 mod metrics;
 mod offscreen;
 mod pattern;

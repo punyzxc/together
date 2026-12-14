@@ -50,11 +50,6 @@ pub fn fully_offscreen(r: &RECT) -> bool {
         && (r.left >= v.right || r.right <= v.left || r.top >= v.bottom || r.bottom <= v.top)
 }
 
-pub fn foreground() -> isize {
-    // SAFETY: no preconditions.
-    unsafe { GetForegroundWindow() }.0 as isize
-}
-
 /// A job object that kills every assigned process when the handle closes (also on our crash).
 pub struct KillJob(HANDLE);
 

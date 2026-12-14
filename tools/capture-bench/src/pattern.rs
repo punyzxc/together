@@ -9,6 +9,11 @@ use together_overlay::Readback;
 
 pub const CELLS: usize = 16;
 
+/// Background colour bars, 0xRRGGBB.
+pub const BARS: [u32; 8] = [
+    0xFFFFFF, 0xFFFF00, 0x00FFFF, 0x00FF00, 0xFF00FF, 0xFF0000, 0x0000FF, 0x808080,
+];
+
 /// Normalized rectangle of a strip inside the source content.
 #[derive(Clone, Copy)]
 pub struct Strip {

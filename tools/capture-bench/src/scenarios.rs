@@ -2,9 +2,7 @@
 //! virtual desktop and nothing is ever activated, minimized or moved unless this tool made it.
 
 use crate::metrics::{GpuProbe, ProcSampler};
-use crate::offscreen::{
-    foreground, fully_offscreen, offscreen_x, virtual_screen, window_rect, KillJob,
-};
+use crate::offscreen::{fully_offscreen, offscreen_x, virtual_screen, window_rect, KillJob};
 use crate::pattern::{decode_card, region_a, region_b, STRIP_A, STRIP_B};
 use crate::rig::{fmt_series, live_ok, CardSpec, Res, Rig, Source};
 use std::sync::Arc;
@@ -91,14 +89,17 @@ pub fn run(metrics_secs: u64, probe_only: bool) -> Res<usize> {
     };
     let vs = virtual_screen();
     println!(
-        "ENV virtual_screen={}x{} at ({},{}) offscreen_x={}",
+        "ENV virtual_screen={}x{} at ({},{}) monitors={} system_dpi={} offscreen_x={}",
         vs.right - vs.left,
         vs.bottom - vs.top,
         vs.left,
         vs.top,
+        // SAFETY: no preconditions for either call.
+        unsafe { GetSystemMetrics(SM_CMONITORS) },
+        unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() },
         offscreen_x()
     );
-    let fg0 = foreground();
+    let fg = crate::fgwatch::FgWatch::start();
     let job = KillJob::new()?;
     let ox = offscreen_x();
     let (sw, sh) = (640, 400);
@@ -126,7 +127,7 @@ pub fn run(metrics_secs: u64, probe_only: bool) -> Res<usize> {
         "E0 WGC delivers a continuous stream (>= 10 frames) for an off-screen window",
         arrived >= 10,
         format!(
-            "frames_arrived={arrived} first_frame_after={:?} content={:?}",
+            "frames_arrived={arrived} time_to_10_frames={:?} content={:?}",
             t0.elapsed(),
             rig.session.content_size()
         ),
@@ -315,8 +316,15 @@ pub fn run(metrics_secs: u64, probe_only: bool) -> Res<usize> {
         } else {
             corner[3] == 0
         };
+        // The centre must match one of the source's colour bars (BGRA order here), which the
+        // "no frame yet" placeholder (dark grey-blue) never does.
+        let near = |a: u8, b: u32| (i32::from(a) - b as i32).abs() <= 12;
         let content_ok = center[3] == 255
-            && (u32::from(center[0]) + u32::from(center[1]) + u32::from(center[2])) > 60;
+            && crate::pattern::BARS.iter().any(|&c| {
+                near(center[2], (c >> 16) & 255)
+                    && near(center[1], (c >> 8) & 255)
+                    && near(center[0], c & 255)
+            });
         rep.check(
             &format!("E2 shape {name}"),
             corner_ok && content_ok,
@@ -327,6 +335,58 @@ pub fn run(metrics_secs: u64, probe_only: bool) -> Res<usize> {
         );
     }
     drop(tmp);
+
+    // Heart is the shape that rendered black in S-01: a heart card must show a live, advancing
+    // counter (square card; the strip row is where the heart is widest).
+    rig.add_card(
+        &host,
+        &slot,
+        CardSpec {
+            pos: (cx, 800),
+            size: (300, 300),
+            region: region_b(),
+            strip: STRIP_B,
+            shape: Shape::Heart,
+            border: Border::NONE,
+        },
+    )?;
+    std::thread::sleep(Duration::from_millis(200));
+    let hi = rig.cards.len() - 1;
+    let mut hs = Vec::new();
+    for _ in 0..8 {
+        hs.push(rig.decode(hi));
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    rep.check(
+        "E2 heart card decodes an advancing counter",
+        live_ok(&hs),
+        format!("series={}", fmt_series(&hs)),
+    );
+    rig.cards.pop();
+
+    // A degenerate region must be rejected, not silently replaced by the full window.
+    let bad = host.create_card(CardConfig {
+        position: (cx, 1200),
+        size: (200, 200),
+        region: RegionRect {
+            x: 0.1,
+            y: 0.1,
+            w: 0.0,
+            h: 0.5,
+        },
+        shape: Shape::Rect,
+        border: Border::NONE,
+        fps: FpsCap::F30,
+        aspect_lock: false,
+        click_through: false,
+        visible: true,
+        frames: slot.clone(),
+    });
+    rep.check(
+        "E2 degenerate region is rejected",
+        matches!(bad, Err(together_overlay::OverlayError::InvalidRegion(_))),
+        "create_card with a zero-width region".to_string(),
+    );
 
     // ---- E3: occluded by an own window --------------------------------------------------------------
     let occ = Source::spawn(&job, ox - 40, 80, sw + 80, sh + 40, Some(0x00FF_0000))?;
@@ -702,17 +762,14 @@ pub fn run(metrics_secs: u64, probe_only: bool) -> Res<usize> {
     }
 
     // ---- teardown ---------------------------------------------------------------------------------------------------
-    let fg1 = foreground();
-    let ours = |h: isize| {
-        let mut pid = 0u32;
-        // SAFETY: out pointer is valid; the handle may be stale, which only yields pid 0.
-        unsafe { GetWindowThreadProcessId(HWND(h as *mut _), Some(&mut pid)) };
-        pid == std::process::id() || pid == src.pid
-    };
+    let f = fg.finish();
     rep.check(
         "no window of ours became the foreground window",
-        !ours(fg1),
-        format!("foreground changed during the run: {} (a change is user activity; the bench calls no activation API)", fg0 != fg1),
+        f.ours == 0,
+        format!(
+            "{} samples every 50 ms, foreground changed {} times (user activity; the bench calls no activation API), samples where the foreground belonged to a process we started: {}",
+            f.samples, f.changes, f.ours
+        ),
     );
     rig.cards.clear();
     drop(rig);
@@ -738,7 +795,8 @@ fn metrics_phase(rep: &mut Report, rig: &mut Rig, src: &Source, secs: u64) -> Re
     let pres0: Vec<u64> = rig.cards.iter().map(|c| c.handle.presented()).collect();
     let arr0 = rig.session.frames_arrived();
     let t_m = Instant::now();
-    for _ in 0..secs {
+    // PDH collection starts after 3 s so the first seconds show the cost without the probes.
+    for i in 0..secs {
         std::thread::sleep(Duration::from_millis(1000));
         rig.pump();
         if let Some(s) = mp.sample() {
@@ -748,6 +806,9 @@ fn metrics_phase(rep: &mut Report, rig: &mut Rig, src: &Source, secs: u64) -> Re
         }
         if let Some(s) = mc.sample() {
             cpu_c.push(s.cpu_core_pct);
+        }
+        if i < 3 {
+            continue;
         }
         if let Some(g) = &gp {
             let s = g.sample();
@@ -782,6 +843,11 @@ fn metrics_phase(rep: &mut Report, rig: &mut Rig, src: &Source, secs: u64) -> Re
     println!("METRIC window={el:.1}s cards=2 fps_cap=30 content={:?} capture_frames_per_s={cap_fps:.1} presented_per_s={pres:.1?}", rig.session.content_size());
     println!("METRIC bench_process cpu_pct_of_one_core avg={:.2} max={:.2} (logical_cpus={ncpu}) working_set_peak_mb={ws:.1} private_peak_mb={pv:.1}", avg(&cpu_p), max(&cpu_p));
     println!(
+        "METRIC bench_process per-second cpu_pct_of_one_core series={:.1?}; avg of seconds 4.. = {:.2}",
+        cpu_p,
+        avg(&cpu_p[cpu_p.len().min(3)..])
+    );
+    println!(
         "METRIC source_process cpu_pct_of_one_core avg={:.2} max={:.2}",
         avg(&cpu_c),
         max(&cpu_c)
@@ -802,6 +868,30 @@ fn metrics_phase(rep: &mut Report, rig: &mut Rig, src: &Source, secs: u64) -> Re
         "E6 cards presented at the 30 fps cap",
         pres.iter().all(|p| (5.0..=31.0).contains(p)),
         format!("{pres:.1?}"),
+    );
+    // The throttle is only proven if a LOWER cap actually lowers the rate (source and capture run at 30).
+    for c in &rig.cards {
+        c.handle.set_fps(FpsCap::F15)?;
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    let p0: Vec<u64> = rig.cards.iter().map(|c| c.handle.presented()).collect();
+    let t15 = Instant::now();
+    std::thread::sleep(Duration::from_secs(3));
+    let el15 = t15.elapsed().as_secs_f64();
+    let p15: Vec<f64> = rig
+        .cards
+        .iter()
+        .zip(&p0)
+        .map(|(c, a)| (c.handle.presented() - a) as f64 / el15)
+        .collect();
+    for c in &rig.cards {
+        c.handle.set_fps(FpsCap::F30)?;
+    }
+    println!("METRIC fps_cap=15 presented_per_s={p15:.1?} (source and capture at 30/s)");
+    rep.check(
+        "E6 F15 cap lowers the rate to about 15/s",
+        p15.iter().all(|p| (12.0..=16.5).contains(p)),
+        format!("{p15:.1?}"),
     );
     Ok(())
 }

@@ -31,6 +31,8 @@ pub enum OverlayError {
     UnknownCard,
     /// The card is hidden or has no drawable size, so nothing can be rendered.
     NotRenderable,
+    /// The region is non-finite or degenerate.
+    InvalidRegion(together_core::RegionError),
     Windows(windows::core::Error),
 }
 
@@ -40,6 +42,7 @@ impl fmt::Display for OverlayError {
             OverlayError::HostGone => f.write_str("overlay thread is not running"),
             OverlayError::UnknownCard => f.write_str("unknown card"),
             OverlayError::NotRenderable => f.write_str("card is not renderable"),
+            OverlayError::InvalidRegion(e) => write!(f, "invalid region: {e}"),
             OverlayError::Windows(e) => write!(f, "windows error: {e}"),
         }
     }
@@ -310,6 +313,7 @@ impl CardHandle {
     }
 
     pub fn set_region(&self, r: RegionRect) -> Result<()> {
+        let r = r.validated().map_err(OverlayError::InvalidRegion)?;
         self.update(Update::Region(r))
     }
 
@@ -476,6 +480,10 @@ impl Overlay {
             cfg.size.0.max(window::MIN_CARD_SIZE as u32),
             cfg.size.1.max(window::MIN_CARD_SIZE as u32),
         );
+        let region = cfg
+            .region
+            .validated()
+            .map_err(OverlayError::InvalidRegion)?;
         let wnd = WndShared::new(w, h);
         let hwnd =
             window::create_card_window(&self.class, cfg.position.0, cfg.position.1, w, h, &wnd)?;
@@ -500,7 +508,7 @@ impl Overlay {
             hwnd,
             wnd,
             surface,
-            region: cfg.region.validated().unwrap_or(RegionRect::FULL),
+            region,
             shape: cfg.shape,
             border: cfg.border,
             fps: cfg.fps,

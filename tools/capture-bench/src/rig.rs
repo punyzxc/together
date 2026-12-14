@@ -66,6 +66,7 @@ impl Source {
             let _ = child.kill();
             return Err(format!("source did not become ready: {line:?}").into());
         }
+        crate::fgwatch::register(pid);
         Ok(Source {
             child,
             pid,
