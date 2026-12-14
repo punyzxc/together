@@ -5,8 +5,9 @@
 //! 2. never prints the source window title (a unique marker injected into the source), and
 //! 3. opens no TCP/UDP sockets (own pid and its children, polled with GetExtendedTcpTable/UdpTable).
 //!
-//! `cargo test -p capture-bench --test privacy` runs the probe (E0-E1, 2 cards, ~35 s).
-//! The full run (all scenarios) is `-- --ignored`. Both need a GPU and an interactive
+//! `cargo test -p capture-bench --test privacy` runs only the GPU-free controls (log scanner,
+//! socket detector). The two bench runs (probe E0-E1 ~35 s, full) are opt-in:
+//! `cargo test -p capture-bench --test privacy -- --ignored`. They need a GPU and an interactive
 //! desktop session, like the bench itself. Nothing is shown on screen: the bench creates every
 //! window outside the virtual screen with WS_EX_NOACTIVATE.
 
@@ -218,6 +219,16 @@ fn is_ours_or_media(p: &Path) -> bool {
             .any(|k| name.contains(k))
 }
 
+/// True if `marker` occurs in `bytes` as UTF-8/ASCII, UTF-16LE or UTF-16BE (case-sensitive).
+fn contains_marker(bytes: &[u8], marker: &str) -> bool {
+    fn find(h: &[u8], n: &[u8]) -> bool {
+        !n.is_empty() && h.windows(n.len()).any(|w| w == n)
+    }
+    let le: Vec<u8> = marker.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let be: Vec<u8> = marker.encode_utf16().flat_map(u16::to_be_bytes).collect();
+    find(bytes, marker.as_bytes()) || find(bytes, &le) || find(bytes, &be)
+}
+
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
@@ -305,8 +316,10 @@ fn run_bench(args: &[&str]) {
         polls += 1;
         std::thread::sleep(Duration::from_millis(50));
     };
-    let stdout = String::from_utf8_lossy(&out_h.join().unwrap()).into_owned();
-    let stderr = String::from_utf8_lossy(&err_h.join().unwrap()).into_owned();
+    let stdout_bytes = out_h.join().unwrap();
+    let stderr_bytes = err_h.join().unwrap();
+    let stdout = String::from_utf8_lossy(&stdout_bytes).into_owned();
+    let stderr = String::from_utf8_lossy(&stderr_bytes).into_owned();
     drop(control);
 
     let temp_after = snapshot(&real_temp, Some(&sandbox), 200_000);
@@ -325,7 +338,8 @@ fn run_bench(args: &[&str]) {
     for d in [&cwd, &tmp, &appdata, &local] {
         sandbox_files.extend(snapshot(d, None, 10_000).into_keys());
     }
-    let marker_in_logs = stdout.contains(&marker) || stderr.contains(&marker);
+    let marker_in_logs =
+        contains_marker(&stdout_bytes, &marker) || contains_marker(&stderr_bytes, &marker);
     let sandbox_rel: Vec<String> = sandbox_files
         .iter()
         .map(|p| p.strip_prefix(&sandbox).unwrap_or(p).display().to_string())
@@ -386,15 +400,51 @@ fn run_bench(args: &[&str]) {
     );
 }
 
-/// Fast variant: probe scenarios only (E0 + E1: one source, two cards sharing one session).
 #[test]
+fn scanner_flags_marker_in_every_encoding_and_ignores_clean_output() {
+    let m = "together-privacy-marker-abc123";
+    assert!(contains_marker(m.as_bytes(), m));
+    assert!(contains_marker(
+        format!("E0 ok title={m} rect=1\n").as_bytes(),
+        m
+    ));
+    let le: Vec<u8> = format!("x {m} y")
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let be: Vec<u8> = format!("x {m} y")
+        .encode_utf16()
+        .flat_map(u16::to_be_bytes)
+        .collect();
+    assert!(contains_marker(&le, m));
+    assert!(contains_marker(&be, m));
+    assert!(!contains_marker(b"together-privacy-marker-abc12 ENV ok", m));
+    assert!(!contains_marker(b"", m));
+    assert!(!contains_marker(m.as_bytes(), ""));
+}
+
+#[test]
+fn socket_detector_sees_own_udp_and_tcp_sockets() {
+    let udp = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let tcp = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let me = std::process::id();
+    let owners = socket_owners();
+    assert!(owners.iter().any(|(p, k)| *p == me && *k == "udp4"));
+    assert!(owners.iter().any(|(p, k)| *p == me && *k == "tcp4"));
+    drop((udp, tcp));
+    assert!(process_tree(me).contains(&me));
+}
+
+/// Probe scenarios only (E0 + E1: one source, two cards sharing one session).
+#[test]
+#[ignore = "needs GPU and interactive session; run: cargo test -p capture-bench --test privacy -- --ignored"]
 fn probe_two_cards_writes_nothing_logs_no_title_opens_no_socket() {
     run_bench(&["run", "--probe"]);
 }
 
 /// Full variant: all scenarios plus a 20 s metrics phase with two cards (~55 s).
 #[test]
-#[ignore = "long: full capture-bench run; cargo test -p capture-bench --test privacy -- --ignored"]
+#[ignore = "needs GPU and interactive session; run: cargo test -p capture-bench --test privacy -- --ignored"]
 fn full_run_two_cards_writes_nothing_logs_no_title_opens_no_socket() {
     run_bench(&["run", "--metrics-secs", "20"]);
 }
