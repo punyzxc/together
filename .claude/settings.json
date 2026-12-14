@@ -1,0 +1,38 @@
+{
+  "env": {
+    "CREW_AGENT": "claude"
+  },
+  "permissions": {
+    "allow": [
+      "Bash(crew:*)",
+      "Bash(crew.cmd:*)",
+      "Bash(gh issue view:*)",
+      "Bash(gh pr view:*)",
+      "mcp__crew"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/crew-cloud-setup.mjs\""
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/crew-drift-hook.mjs\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
