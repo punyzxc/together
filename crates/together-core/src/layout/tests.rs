@@ -328,9 +328,11 @@ fn mixed_aspects_do_not_overlap() {
         card(5, 640, 360),
         card(6, 400, 400),
     ];
-    for p in [Preset::Vertical, Preset::Horizontal, Preset::Compact] {
-        let out = apply_preset(p, &cards, &[mon(1, WA, 1.0, true)]);
-        assert_clean(&out, WA, &format!("{p:?}"));
+    for dpi in [1.0, 1.5] {
+        for p in [Preset::Vertical, Preset::Horizontal, Preset::Compact] {
+            let out = apply_preset(p, &cards, &[mon(1, WA, dpi, true)]);
+            assert_clean(&out, WA, &format!("{p:?} dpi={dpi}"));
+        }
     }
 }
 
@@ -374,4 +376,48 @@ fn free_keeps_card_on_its_own_monitor() {
 fn rect_edges_saturate() {
     let r = Rect::new(i32::MAX, i32::MAX, 10, 10);
     assert_eq!((r.right(), r.bottom()), (i32::MAX, i32::MAX));
+}
+
+#[test]
+fn huge_card_counts_on_small_work_areas_fit_without_overlap() {
+    for area in [Rect::new(0, 0, 800, 600), Rect::new(0, 0, 320, 240)] {
+        for n in [30u64, 100] {
+            let cards: Vec<_> = (1..=n).map(|i| card(i, 640, 360)).collect();
+            for dpi in [1.0, 1.5] {
+                for p in [
+                    Preset::Vertical,
+                    Preset::Horizontal,
+                    Preset::Compact,
+                    Preset::OnlyOther,
+                ] {
+                    let out = apply_preset(p, &cards, &[mon(1, area, dpi, true)]);
+                    assert_clean(&out, area, &format!("{p:?} n={n} dpi={dpi} {area:?}"));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn degenerate_source_rects_do_not_panic() {
+    let mut cards = two();
+    cards[0].rect = Rect::new(0, 0, 0, 0);
+    cards[1].rect = Rect::new(0, 0, 5, 0);
+    cards.push(CardRect {
+        rect: Rect::new(0, 0, -3, 7),
+        ..card(3, 1, 1)
+    });
+    for p in [
+        Preset::Vertical,
+        Preset::Horizontal,
+        Preset::Compact,
+        Preset::OnlyOther,
+        Preset::Free,
+    ] {
+        let out = apply_preset(p, &cards, &[mon(1, WA, 1.0, true)]);
+        assert_eq!(out.len(), 3);
+        if p != Preset::Free {
+            assert_clean(&out, WA, &format!("{p:?}"));
+        }
+    }
 }

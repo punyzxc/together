@@ -18,10 +18,18 @@
 //! | `OnlyOther` | 16     | -   | 320        | first non-own card centred, all other cards hidden |
 //! | `Free`/`Custom` | -  | -   | unchanged  | rectangles kept, only clamped into the work area |
 //!
-//! Overflow rule: if `Vertical`/`Horizontal` do not fit in one column/row, the card width
-//! shrinks (cards **and** gaps counted) down to `MIN_CARD_WIDTH` (96 px at 100 %); below that
-//! the cards wrap into a further column (leftwards) or row (downwards). `Compact` never
-//! shrinks, it only wraps. Aspect is preserved. `Free`/`Custom` keep each card on its own
+//! Overflow rule (applies to `Vertical`, `Horizontal` and `Compact`):
+//! 1. If one column/row fits, the card width shrinks (cards **and** gaps counted) from the
+//!    nominal width down to `MIN_CARD_WIDTH` (96 px at 100 %).
+//! 2. Otherwise the cards wrap at the minimum width into further columns (leftwards) or rows
+//!    (downwards), keeping margin and gap.
+//! 3. If even that grid does not fit the work area, margin and gap drop to 0 and the card
+//!    size becomes the largest uniform width (binary search over the width, down to 1 px)
+//!    whose wrapped grid fits. Cards then never overlap and never leave the work area.
+//!    Only a work area too small for N cards of 1 px (degenerate) can still force overlap;
+//!    cards are then clamped inside the area.
+//! `Compact` never shrinks in step 1 (its minimum is its nominal width).
+//! Aspect is preserved. `Free`/`Custom` keep each card on its own
 //! monitor (a missing monitor sends it to the primary) and only clamp.
 //! Example, 1920x1080, two 16:9 cards: `Vertical` gives `(1584,16,320,180)` and
 //! `(1584,204,320,180)`; `Horizontal` gives `(16,16,320,180)` and `(344,16,320,180)`;
@@ -140,8 +148,13 @@ fn primary(monitors: &[Monitor]) -> Option<&Monitor> {
 }
 
 fn aspect(r: &Rect) -> f32 {
-    if r.is_valid() {
+    let a = if r.is_valid() {
         r.w as f32 / r.h as f32
+    } else {
+        f32::NAN
+    };
+    if a.is_finite() && a > 0.0 {
+        a
     } else {
         16.0 / 9.0
     }
@@ -253,72 +266,129 @@ pub fn apply_preset(preset: Preset, cards: &[CardRect], monitors: &[Monitor]) ->
     out
 }
 
-/// Stacks visible cards top to bottom in columns anchored at the right edge.
-///
-/// Width starts at `w0`. If one column does not fit (cards **and** gaps), the width shrinks
-/// until it does, but never below `wmin`; below that the stack wraps into a new column to the
-/// left instead. Cards never overlap while the columns fit into the work area.
-fn column_flow(out: &mut [CardRect], area: &Rect, (m, g): (i32, i32), (w0, wmin): (i32, i32)) {
-    let idx: Vec<usize> = (0..out.len()).filter(|&i| out[i].visible).collect();
-    if idx.is_empty() {
-        return;
+/// Largest `w` in `lo..=hi` for which `ok(w)` holds, assuming `ok` is monotone (true up to a
+/// threshold). `None` if even `lo` fails. Binary search, so a handful of evaluations.
+fn largest_fitting(lo: i32, hi: i32, ok: impl Fn(i32) -> bool) -> Option<i32> {
+    if hi < lo || !ok(lo) {
+        return None;
     }
-    let asp: Vec<f32> = idx.iter().map(|&i| aspect(&out[i].rect)).collect();
-    let avail = area.h - 2 * m;
-    let n = idx.len() as i32;
-    let total = |w: i32| asp.iter().map(|&a| height_for(w, a)).sum::<i32>() + g * (n - 1);
-    let wmax = w0.min((area.w - 2 * m).max(1));
-    let wmin = wmin.min(wmax).max(1);
-    let mut w = wmax;
-    while w > wmin && total(w) > avail {
-        w -= 1;
-    }
-    let mut col_x = area.right() - m - w;
-    let mut y = area.y + m;
-    for (k, &i) in idx.iter().enumerate() {
-        let h = height_for(w, asp[k]);
-        if y + h > area.bottom() - m && y > area.y + m {
-            y = area.y + m;
-            col_x -= w + g;
+    let (mut lo, mut hi) = (lo, hi);
+    while lo < hi {
+        let mid = lo + (hi - lo + 1) / 2;
+        if ok(mid) {
+            lo = mid;
+        } else {
+            hi = mid - 1;
         }
-        out[i].rect = fit_into(Rect::new(col_x, y, w, h), area);
-        y += h + g;
     }
+    Some(lo)
 }
 
-/// Lays visible cards left to right in rows anchored at the top edge.
-///
-/// Width starts at `w0` and shrinks (gaps included in the budget) until one row fits, but never
-/// below `wmin`; below that the row wraps into a new row below (height of the tallest card of
-/// the previous row plus the gap).
-fn row_flow(out: &mut [CardRect], area: &Rect, (m, g): (i32, i32), (w0, wmin): (i32, i32)) {
-    let idx: Vec<usize> = (0..out.len()).filter(|&i| out[i].visible).collect();
-    if idx.is_empty() {
-        return;
+/// Greedy column placement at width `w`. Returns the rectangles and whether they all lie
+/// inside `area` inset by `m`.
+fn place_columns(area: &Rect, (m, g): (i32, i32), w: i32, asp: &[f32]) -> (Vec<Rect>, bool) {
+    let inner = Rect::new(area.x + m, area.y + m, area.w - 2 * m, area.h - 2 * m);
+    let (mut x, mut y) = (inner.right() - w, inner.y);
+    let mut rects = Vec::with_capacity(asp.len());
+    for &a in asp {
+        let h = height_for(w, a);
+        if y + h > inner.bottom() && y > inner.y {
+            y = inner.y;
+            x -= w + g;
+        }
+        rects.push(Rect::new(x, y, w, h));
+        y += h + g;
     }
-    let asp: Vec<f32> = idx.iter().map(|&i| aspect(&out[i].rect)).collect();
-    let n = idx.len() as i32;
-    let fit_w = (area.w - 2 * m - g * (n - 1)) / n;
-    let cap_h = asp
-        .iter()
-        .map(|&a| ((area.h - 2 * m).max(1) as f32 * a).floor() as i32)
-        .min()
-        .unwrap_or(w0);
-    let wmax = w0.min(cap_h).min((area.w - 2 * m).max(1)).max(1);
-    let wmin = wmin.min(wmax).max(1);
-    let w = fit_w.clamp(wmin, wmax);
-    let (mut x, mut y, mut row_h) = (area.x + m, area.y + m, 0);
-    for (k, &i) in idx.iter().enumerate() {
-        let h = height_for(w, asp[k]);
-        if x + w > area.right() - m && x > area.x + m {
-            x = area.x + m;
+    let fits = rects.iter().all(|r| inner.contains(r));
+    (rects, fits)
+}
+
+/// Greedy row placement at width `w`, see [`place_columns`].
+fn place_rows(area: &Rect, (m, g): (i32, i32), w: i32, asp: &[f32]) -> (Vec<Rect>, bool) {
+    let inner = Rect::new(area.x + m, area.y + m, area.w - 2 * m, area.h - 2 * m);
+    let (mut x, mut y, mut row_h) = (inner.x, inner.y, 0);
+    let mut rects = Vec::with_capacity(asp.len());
+    for &a in asp {
+        let h = height_for(w, a);
+        if x + w > inner.right() && x > inner.x {
+            x = inner.x;
             y += row_h + g;
             row_h = 0;
         }
-        out[i].rect = fit_into(Rect::new(x, y, w, h), area);
+        rects.push(Rect::new(x, y, w, h));
         x += w + g;
         row_h = row_h.max(h);
     }
+    let fits = rects.iter().all(|r| inner.contains(r));
+    (rects, fits)
+}
+
+type Placer = fn(&Rect, (i32, i32), i32, &[f32]) -> (Vec<Rect>, bool);
+
+/// Common sizing policy of the flow presets, see the module docs ("Overflow rule").
+/// `single` is the largest width for which everything fits in one column/row (if any).
+fn flow(
+    out: &mut [CardRect],
+    area: &Rect,
+    mg: (i32, i32),
+    (w0, wmin): (i32, i32),
+    place: Placer,
+    single: impl Fn(&[f32], i32, i32) -> Option<i32>,
+) {
+    let idx: Vec<usize> = (0..out.len()).filter(|&i| out[i].visible).collect();
+    if idx.is_empty() {
+        return;
+    }
+    let asp: Vec<f32> = idx.iter().map(|&i| aspect(&out[i].rect)).collect();
+    let m = mg.0;
+    let wmax = w0.min((area.w - 2 * m).max(1));
+    let wmin = wmin.min(wmax).max(1);
+    // 1. Shrink to keep one column/row.
+    // 2. Else wrap at the minimum width, keeping margin and gap.
+    // 3. Else drop margin and gap and take the largest width whose wrapped grid fits.
+    let (rects, _) = if let Some(w) = single(&asp, wmin, wmax) {
+        place(area, mg, w, &asp)
+    } else if let (r, true) = place(area, mg, wmin, &asp) {
+        (r, true)
+    } else {
+        let w = largest_fitting(1, wmin, |w| place(area, (0, 0), w, &asp).1).unwrap_or(1);
+        place(area, (0, 0), w, &asp)
+    };
+    for (k, &i) in idx.iter().enumerate() {
+        out[i].rect = fit_into(rects[k], area);
+    }
+}
+
+/// Stacks visible cards top to bottom in columns anchored at the right edge (see [`flow`]).
+fn column_flow(out: &mut [CardRect], area: &Rect, mg: (i32, i32), widths: (i32, i32)) {
+    let (m, g) = mg;
+    flow(out, area, mg, widths, place_columns, |asp, wmin, wmax| {
+        let n = asp.len() as i32;
+        let total = |w: i32| asp.iter().map(|&a| height_for(w, a)).sum::<i32>() + g * (n - 1);
+        let avail = area.h - 2 * m;
+        if total(wmax) <= avail {
+            Some(wmax)
+        } else {
+            largest_fitting(wmin, wmax, |w| total(w) <= avail)
+        }
+    });
+}
+
+/// Lays visible cards left to right in rows anchored at the top edge (see [`flow`]).
+fn row_flow(out: &mut [CardRect], area: &Rect, mg: (i32, i32), widths: (i32, i32)) {
+    let (m, g) = mg;
+    flow(out, area, mg, widths, place_rows, |asp, wmin, wmax| {
+        let n = asp.len() as i32;
+        let fit_w = (area.w - 2 * m - g * (n - 1)) / n;
+        // Tallest card must also fit the height.
+        let cap_h = asp
+            .iter()
+            .map(|&a| ((area.h - 2 * m).max(1) as f32 * a).floor() as i32)
+            .min()
+            .unwrap_or(wmax);
+        let w = fit_w.min(wmax).min(cap_h);
+        (w >= wmin).then_some(w)
+    });
 }
 
 /// Snaps a dragged `rect` (size unchanged) to the edges of `work_area` and of `others`.
