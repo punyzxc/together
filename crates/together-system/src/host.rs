@@ -32,7 +32,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_APP, WM_CLOSE, WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSEXW,
 };
 
-use crate::hotkey::Hotkey;
+use crate::hotkey::{action_for_id, id_for_action, plan_registration, Hotkey};
 use crate::instance::{activate_message, wide, InstanceNames};
 use crate::settings::Hotkeys;
 
@@ -40,6 +40,7 @@ const WM_COMMANDS: u32 = WM_APP + 1;
 const WM_TRAY: u32 = WM_APP + 2;
 const MOD_NOREPEAT: u32 = 0x4000;
 const TRAY_UID: u32 = 1;
+const PROBE_ID: i32 = 100;
 
 const ID_OPEN: usize = 1;
 const ID_CARDS: usize = 2;
@@ -56,7 +57,7 @@ pub enum HotkeyAction {
     OpenWindow,
 }
 
-const HOTKEY_ACTIONS: [HotkeyAction; 3] = [
+pub(crate) const HOTKEY_ACTIONS: [HotkeyAction; 3] = [
     HotkeyAction::ToggleClickThrough,
     HotkeyAction::ToggleCards,
     HotkeyAction::OpenWindow,
@@ -389,38 +390,49 @@ fn sync_tray(hwnd: HWND, st: &mut State) {
 
 fn register_hotkeys(hwnd: HWND, st: &mut State, hk: &Hotkeys) -> Vec<HotkeyFailure> {
     unregister_all(hwnd, st);
-    let strings = [&hk.toggle_click_through, &hk.toggle_cards, &hk.open_window];
-    let mut failures = Vec::new();
-    for (i, (&action, s)) in HOTKEY_ACTIONS.iter().zip(strings).enumerate() {
-        let id = i as i32 + 1;
-        let kind = match Hotkey::parse(s) {
-            Err(_) => Some(HotkeyFailureKind::InvalidString),
-            Ok(h) => {
-                // SAFETY: registers on our own window; unregistered in `unregister_all`.
-                let r = unsafe {
-                    RegisterHotKey(
-                        Some(hwnd),
-                        id,
-                        HOT_KEY_MODIFIERS(h.modifiers | MOD_NOREPEAT),
-                        h.vk,
-                    )
-                };
-                match r {
-                    Ok(()) => {
-                        st.registered.push(id);
-                        None
-                    }
-                    Err(e) if e.code() == ERROR_HOTKEY_ALREADY_REGISTERED.to_hresult() => {
-                        Some(HotkeyFailureKind::Taken)
-                    }
-                    Err(e) => Some(HotkeyFailureKind::Other(e.code().0)),
-                }
+    // Availability probe: register under a scratch id and release at once.
+    let probe = |h: Hotkey| {
+        // SAFETY: registers and immediately unregisters on our own window.
+        unsafe {
+            let ok = RegisterHotKey(
+                Some(hwnd),
+                PROBE_ID,
+                HOT_KEY_MODIFIERS(h.modifiers | MOD_NOREPEAT),
+                h.vk,
+            )
+            .is_ok();
+            if ok {
+                let _ = UnregisterHotKey(Some(hwnd), PROBE_ID);
             }
+            ok
+        }
+    };
+    let plan = plan_registration(hk, &probe);
+    let mut failures = plan.failures;
+    for p in plan.registrations {
+        let id = id_for_action(p.action);
+        // SAFETY: registers on our own window; unregistered in `unregister_all`.
+        let r = unsafe {
+            RegisterHotKey(
+                Some(hwnd),
+                id,
+                HOT_KEY_MODIFIERS(p.hotkey.modifiers | MOD_NOREPEAT),
+                p.hotkey.vk,
+            )
         };
-        if let Some(kind) = kind {
-            failures.push(HotkeyFailure { action, kind });
+        match r {
+            Ok(()) => st.registered.push(id),
+            Err(e) => failures.push(HotkeyFailure {
+                action: p.action,
+                kind: if e.code() == ERROR_HOTKEY_ALREADY_REGISTERED.to_hresult() {
+                    HotkeyFailureKind::Taken
+                } else {
+                    HotkeyFailureKind::Other(e.code().0)
+                },
+            }),
         }
     }
+    failures.sort_by_key(|f| id_for_action(f.action));
     failures
 }
 
@@ -510,7 +522,7 @@ unsafe extern "system" fn wnd_proc(
         }
         WM_HOTKEY => {
             with_state(|st| {
-                if let Some(&action) = HOTKEY_ACTIONS.get(wparam.0.wrapping_sub(1)) {
+                if let Some(action) = action_for_id(wparam.0 as i32) {
                     emit(st, SystemEvent::Hotkey(action));
                 }
             });

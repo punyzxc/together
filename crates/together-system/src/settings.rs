@@ -522,7 +522,7 @@ fn version_of(value: &Value) -> Result<u64, SettingsError> {
 }
 
 /// Applies forward migrations until `target` is reached. Returns the migrated value.
-fn migrate_with(
+pub fn migrate_with(
     mut value: Value,
     table: &[Migration],
     target: u64,

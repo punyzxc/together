@@ -5,6 +5,9 @@
 
 use std::fmt;
 
+use crate::host::{HotkeyAction, HotkeyFailure, HotkeyFailureKind, HOTKEY_ACTIONS};
+use crate::settings::Hotkeys;
+
 pub const MOD_ALT: u32 = 0x1;
 pub const MOD_CONTROL: u32 = 0x2;
 pub const MOD_SHIFT: u32 = 0x4;
@@ -75,6 +78,77 @@ fn parse_key(key: &str) -> Result<u32, HotkeyParseError> {
         }
     }
     Err(err("unknown key"))
+}
+
+/// Used for "exit click-through" when the configured key is invalid or taken,
+/// so a way out of click-through always exists.
+pub const FALLBACK_EXIT_CLICK_THROUGH: &str = "Ctrl+Alt+Shift+C";
+
+/// Maps a `WM_HOTKEY` id (1-based, in registration order) to its action.
+pub fn action_for_id(id: i32) -> Option<HotkeyAction> {
+    let index = usize::try_from(id.checked_sub(1)?).ok()?;
+    HOTKEY_ACTIONS.get(index).copied()
+}
+
+/// The `WM_HOTKEY` id an action is registered under.
+pub(crate) fn id_for_action(action: HotkeyAction) -> i32 {
+    HOTKEY_ACTIONS
+        .iter()
+        .position(|&a| a == action)
+        .map_or(0, |i| i as i32 + 1)
+}
+
+/// What the click-through hotkey does to the current state. While click-through
+/// is on, the key always turns it off (the safety exit); when off it turns it on.
+pub fn click_through_after_hotkey(current: bool) -> bool {
+    !current
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlannedHotkey {
+    pub action: HotkeyAction,
+    pub hotkey: Hotkey,
+}
+
+/// Which hotkeys to register and which settings entries failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HotkeyPlan {
+    pub registrations: Vec<PlannedHotkey>,
+    pub failures: Vec<HotkeyFailure>,
+}
+
+/// Pure planning: parses the settings strings and asks `is_free` whether a
+/// combination can be used. A failed click-through key is reported but replaced
+/// by [`FALLBACK_EXIT_CLICK_THROUGH`] (if that is free) so the exit never disappears.
+pub fn plan_registration(hotkeys: &Hotkeys, is_free: &dyn Fn(Hotkey) -> bool) -> HotkeyPlan {
+    let strings = [
+        &hotkeys.toggle_click_through,
+        &hotkeys.toggle_cards,
+        &hotkeys.open_window,
+    ];
+    let mut plan = HotkeyPlan {
+        registrations: Vec::new(),
+        failures: Vec::new(),
+    };
+    for (&action, s) in HOTKEY_ACTIONS.iter().zip(strings) {
+        let kind = match Hotkey::parse(s) {
+            Err(_) => HotkeyFailureKind::InvalidString,
+            Ok(hotkey) if is_free(hotkey) => {
+                plan.registrations.push(PlannedHotkey { action, hotkey });
+                continue;
+            }
+            Ok(_) => HotkeyFailureKind::Taken,
+        };
+        plan.failures.push(HotkeyFailure { action, kind });
+        if action == HotkeyAction::ToggleClickThrough {
+            if let Ok(hotkey) = Hotkey::parse(FALLBACK_EXIT_CLICK_THROUGH) {
+                if is_free(hotkey) {
+                    plan.registrations.push(PlannedHotkey { action, hotkey });
+                }
+            }
+        }
+    }
+    plan
 }
 
 #[cfg(test)]

@@ -21,6 +21,8 @@ use together_system::hotkey::{
 use together_system::settings::{Hotkeys, Settings};
 use together_system::{HotkeyAction, HotkeyFailure, HotkeyFailureKind, SystemConfig, SystemHost};
 
+type Case = (&'static str, Hotkeys, Box<dyn Fn(Hotkey) -> bool>);
+
 fn defaults() -> Hotkeys {
     Settings::default().hotkeys
 }
@@ -59,7 +61,7 @@ fn defaults_register_all_three_actions_with_no_failures() {
 fn the_exit_click_through_action_is_always_registered() {
     let free = |_: Hotkey| true;
     let taken_default = Hotkey::parse(&defaults().toggle_click_through).unwrap();
-    let cases: Vec<(&str, Hotkeys, Box<dyn Fn(Hotkey) -> bool>)> = vec![
+    let cases: Vec<Case> = vec![
         (
             "invalid string",
             Hotkeys {
