@@ -285,7 +285,11 @@ mod tests {
     #[test]
     fn downscales_offscreen_texture_to_small_grid() {
         let Ok(gpu) = GpuDevice::new() else {
-            eprintln!("no hardware D3D11 device: sampler test not run");
+            assert!(
+                std::env::var_os("TOGETHER_REQUIRE_GPU").is_none(),
+                "TOGETHER_REQUIRE_GPU is set but no hardware D3D11 device exists"
+            );
+            eprintln!("SKIPPED: no hardware D3D11 device, GPU sampler not exercised");
             return;
         };
         let mut s = LumaSampler::new();

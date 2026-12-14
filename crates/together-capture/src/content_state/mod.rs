@@ -47,16 +47,13 @@ impl ContentMonitor {
         frame: Option<&FrameSnapshot>,
     ) -> Option<ContentState> {
         let Some(frame) = frame else {
-            // Not Live: a paused or lost source is not "blank".
-            self.sampler.clear();
-            self.detector.reset();
-            self.last_start = None;
-            return self.report();
+            self.leave_live();
+            return None;
         };
         let now = Instant::now();
+        let mut changed = None;
         if let Ok(Some(grid)) = self.sampler.poll(gpu) {
-            self.detector
-                .update(&grid, now.saturating_duration_since(self.epoch));
+            changed = self.feed(&grid, now);
         }
         let due = self
             .last_start
@@ -67,6 +64,21 @@ impl ContentMonitor {
                 self.sampler.clear();
             }
         }
+        changed
+    }
+
+    /// The source is Paused or Lost: forget all history and emit nothing. The last reported
+    /// state stays as is, so the first sample after returning to Live is reported if it differs.
+    fn leave_live(&mut self) {
+        self.sampler.clear();
+        self.detector.reset();
+        self.last_start = None;
+    }
+
+    /// Feeds one grid taken at `now`; returns the new state if it differs from the last reported.
+    fn feed(&mut self, grid: &LumaGrid, now: Instant) -> Option<ContentState> {
+        self.detector
+            .update(grid, now.saturating_duration_since(self.epoch));
         self.report()
     }
 
@@ -76,5 +88,27 @@ impl ContentMonitor {
             self.reported = s;
             s
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_event_outside_live_and_ok_reported_after_returning() {
+        let mut m = ContentMonitor::new();
+        let black = LumaGrid::new(4, 4, vec![0; 16]).unwrap();
+        let bright = LumaGrid::new(4, 4, vec![120; 16]).unwrap();
+        let t0 = Instant::now();
+        assert_eq!(m.feed(&black, t0), None);
+        let at = |ms| t0 + Duration::from_millis(ms);
+        assert_eq!(m.feed(&black, at(3000)), Some(ContentState::Blank));
+        // Leaving Live (Paused/Lost) emits nothing.
+        m.leave_live();
+        assert_eq!(m.report(), None);
+        // Back to Live: re-evaluated from scratch; Ok is reported only now.
+        assert_eq!(m.feed(&bright, at(4000)), Some(ContentState::Ok));
+        assert_eq!(m.feed(&bright, at(4500)), None);
     }
 }

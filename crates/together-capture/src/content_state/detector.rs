@@ -69,6 +69,10 @@ impl LumaGrid {
 
 /// Thresholds of the detector.
 #[derive(Debug, Clone, Copy)]
+///
+/// Rule: a sample is black only if mean luma <= `mean_max` AND variance <= `variance_max`.
+/// A dark tile with any lighter shape (avatar circle, dim scene) has variance above the
+/// limit and counts as content.
 pub struct DetectorConfig {
     /// A sample is "black" only if its mean luma is at most this (0..=255).
     pub mean_max: f32,
@@ -236,6 +240,24 @@ mod tests {
         let g = LumaGrid::new(16, 9, cells).unwrap();
         assert!(g.stats().0 <= 16.0 && g.stats().1 > 25.0);
         assert_eq!(run(&mut d, &g, 10_000, 20_000), ContentState::Ok);
+    }
+
+    #[test]
+    fn very_dark_avatar_tile_stays_ok() {
+        // Uniform 9 with a lighter circle (25): mean ~12 (below mean_max), variance ~40.
+        let mut cells = vec![9u8; 256];
+        for y in 0..16i32 {
+            for x in 0..16i32 {
+                if (x - 8) * (x - 8) + (y - 8) * (y - 8) <= 16 {
+                    cells[(y * 16 + x) as usize] = 25;
+                }
+            }
+        }
+        let g = LumaGrid::new(16, 16, cells).unwrap();
+        let (mean, var) = g.stats();
+        assert!((10.0..=14.0).contains(&mean) && var > 25.0, "{mean} {var}");
+        let mut d = ContentDetector::default();
+        assert_eq!(run(&mut d, &g, 0, 60_000), ContentState::Ok);
     }
 
     #[test]
