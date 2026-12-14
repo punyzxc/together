@@ -191,3 +191,18 @@ fn real_registration_with_an_obscure_combination_works_and_is_released_on_drop()
     let c = SystemHost::start(cfg("c"), || {}).unwrap();
     assert!(c.register_hotkeys(&hk).is_empty());
 }
+
+#[test]
+fn when_no_exit_hotkey_can_be_registered_the_failure_says_so() {
+    use together_system::hotkey::exit_hotkey_lost;
+    let none_free = plan_registration(&defaults(), &|_| false);
+    assert!(exit_hotkey_lost(&none_free.failures));
+    assert!(none_free
+        .failures
+        .iter()
+        .any(|f| f.kind == HotkeyFailureKind::ExitUnavailable));
+    // With the fallback available the exit is kept, so the app may enable click-through.
+    let fb = Hotkey::parse(FALLBACK_EXIT_CLICK_THROUGH).unwrap();
+    let ok = plan_registration(&defaults(), &move |h| h == fb);
+    assert!(!exit_hotkey_lost(&ok.failures));
+}

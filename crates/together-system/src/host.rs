@@ -32,7 +32,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_APP, WM_CLOSE, WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSEXW,
 };
 
-use crate::hotkey::{action_for_id, id_for_action, plan_registration, Hotkey};
+use crate::hotkey::{
+    action_for_id, exit_unavailable, fallback_after_failed_registration, id_for_action,
+    plan_registration, Hotkey,
+};
 use crate::instance::{activate_message, wide, InstanceNames};
 use crate::settings::Hotkeys;
 
@@ -90,6 +93,10 @@ pub enum HotkeyFailureKind {
     Taken,
     /// Any other OS error (HRESULT).
     Other(i32),
+    /// Marker, only for `ToggleClickThrough`: neither the configured key nor the
+    /// fallback could be registered, so click-through has no exit hotkey and the
+    /// app must refuse to enable it.
+    ExitUnavailable,
 }
 
 /// A hotkey that could not be registered. The rest stay registered.
@@ -411,29 +418,45 @@ fn register_hotkeys(hwnd: HWND, st: &mut State, hk: &Hotkeys) -> Vec<HotkeyFailu
     let mut failures = plan.failures;
     for p in plan.registrations {
         let id = id_for_action(p.action);
-        // SAFETY: registers on our own window; unregistered in `unregister_all`.
-        let r = unsafe {
-            RegisterHotKey(
-                Some(hwnd),
-                id,
-                HOT_KEY_MODIFIERS(p.hotkey.modifiers | MOD_NOREPEAT),
-                p.hotkey.vk,
-            )
+        let Err(kind) = register_one(hwnd, id, p.hotkey) else {
+            st.registered.push(id);
+            continue;
         };
-        match r {
-            Ok(()) => st.registered.push(id),
-            Err(e) => failures.push(HotkeyFailure {
-                action: p.action,
-                kind: if e.code() == ERROR_HOTKEY_ALREADY_REGISTERED.to_hresult() {
-                    HotkeyFailureKind::Taken
-                } else {
-                    HotkeyFailureKind::Other(e.code().0)
-                },
-            }),
+        failures.push(HotkeyFailure {
+            action: p.action,
+            kind,
+        });
+        if p.action == HotkeyAction::ToggleClickThrough {
+            // The probe passed but the real registration failed: keep the exit.
+            let fallback = fallback_after_failed_registration(p.hotkey);
+            if fallback.is_some_and(|f| register_one(hwnd, id, f).is_ok()) {
+                st.registered.push(id);
+            } else {
+                failures.push(exit_unavailable());
+            }
         }
     }
     failures.sort_by_key(|f| id_for_action(f.action));
     failures
+}
+
+fn register_one(hwnd: HWND, id: i32, h: Hotkey) -> Result<(), HotkeyFailureKind> {
+    // SAFETY: registers on our own window; unregistered in `unregister_all`.
+    unsafe {
+        RegisterHotKey(
+            Some(hwnd),
+            id,
+            HOT_KEY_MODIFIERS(h.modifiers | MOD_NOREPEAT),
+            h.vk,
+        )
+    }
+    .map_err(|e| {
+        if e.code() == ERROR_HOTKEY_ALREADY_REGISTERED.to_hresult() {
+            HotkeyFailureKind::Taken
+        } else {
+            HotkeyFailureKind::Other(e.code().0)
+        }
+    })
 }
 
 fn unregister_all(hwnd: HWND, st: &mut State) {

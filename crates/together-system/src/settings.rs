@@ -23,7 +23,11 @@ pub const MAX_FILE_BYTES: u64 = 1024 * 1024;
 pub const MAX_CORRUPT_BACKUPS: usize = 5;
 
 pub const FILE_NAME: &str = "settings.json";
-const TMP_NAME: &str = "settings.json.tmp";
+/// Fixed temp name used by older builds; swept as stale on save.
+const LEGACY_TMP_NAME: &str = "settings.json.tmp";
+/// Temp files of other (crashed) writers are removed once older than this.
+const STALE_TMP_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
+static TMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -563,6 +567,9 @@ pub enum LoadStatus {
     },
     /// File is from a newer version: defaults in memory, file untouched, saving refused.
     NewerVersion { found: u64 },
+    /// The file exists but could not be read (I/O error, not corruption):
+    /// defaults in memory, file untouched, saving refused until the next load succeeds.
+    Unreadable { error: SettingsError },
 }
 
 #[derive(Debug)]
@@ -608,6 +615,17 @@ impl SettingsStore {
         let bytes = match read_limited(&path) {
             Ok(Some(b)) => b,
             Ok(None) => return outcome(Settings::default(), LoadStatus::Created),
+            // An I/O error (lock, antivirus, permissions) says nothing about the
+            // content: keep the file untouched and refuse to save over it.
+            Err(SettingsError::Io(e)) => {
+                self.read_only = true;
+                return outcome(
+                    Settings::default(),
+                    LoadStatus::Unreadable {
+                        error: SettingsError::Io(e),
+                    },
+                );
+            }
             Err(e) => return self.recover(e),
         };
         match self.parse_bytes(&bytes) {
@@ -686,6 +704,32 @@ impl SettingsStore {
         }
     }
 
+    /// Removes the legacy fixed temp file and temp files left by crashed
+    /// writers (older than [`STALE_TMP_AGE`]). Fresh temp files may belong to a
+    /// concurrent save and are never touched.
+    fn sweep_stale_tmp(&self) {
+        let _ = fs::remove_file(self.dir.join(LEGACY_TMP_NAME));
+        let Ok(rd) = fs::read_dir(&self.dir) else {
+            return;
+        };
+        for e in rd.filter_map(Result::ok) {
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            if !(name.starts_with("settings.json.") && name.ends_with(".tmp")) {
+                continue;
+            }
+            let old = e
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age > STALE_TMP_AGE);
+            if old {
+                let _ = fs::remove_file(e.path());
+            }
+        }
+    }
+
     /// Validates and atomically writes settings: full temp file in the same
     /// directory, flushed to disk, then renamed over `settings.json`.
     pub fn save(&self, settings: &Settings) -> Result<(), SettingsError> {
@@ -695,7 +739,12 @@ impl SettingsStore {
         settings.validate()?;
         let json = settings.to_json()?;
         fs::create_dir_all(&self.dir)?;
-        let tmp = self.dir.join(TMP_NAME);
+        self.sweep_stale_tmp();
+        let tmp = self.dir.join(format!(
+            "settings.json.{}-{}.tmp",
+            std::process::id(),
+            TMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
         let write = || -> io::Result<()> {
             let mut f = fs::File::create(&tmp)?;
             f.write_all(json.as_bytes())?;
@@ -874,7 +923,9 @@ mod tests {
         let mut store = SettingsStore::in_dir(t.0.join("Together"));
         let s = Settings::from_json(&example("two-cards.json")).unwrap();
         store.save(&s).unwrap();
-        assert!(!store.dir.join(TMP_NAME).exists(), "temp file renamed away");
+        assert!(!store.dir.join(LEGACY_TMP_NAME).exists());
+        let leftovers = fs::read_dir(&store.dir).unwrap().count();
+        assert_eq!(leftovers, 1, "temp file renamed away");
         let out = store.load();
         assert!(matches!(out.status, LoadStatus::Loaded));
         assert_eq!(out.settings, s);

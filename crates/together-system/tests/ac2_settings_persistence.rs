@@ -269,3 +269,58 @@ fn defaults_match_the_contract_minimal_example() {
     assert!(!Settings::default().privacy.save_frames);
     assert!(!Settings::default().privacy.send_telemetry);
 }
+
+#[test]
+fn io_error_reading_the_file_is_not_corruption_and_blocks_saving() {
+    // A directory named settings.json makes the read fail deterministically
+    // with an I/O error (like a sharing violation), without a real lock.
+    let dir = TempDir::new();
+    let mut store = SettingsStore::in_dir(&dir.0);
+    fs::create_dir(store.path()).unwrap();
+    let out = store.load();
+    assert_eq!(out.settings, Settings::default());
+    assert!(
+        matches!(out.status, LoadStatus::Unreadable { .. }),
+        "I/O error must not be treated as corruption"
+    );
+    assert!(store.is_read_only());
+    assert!(store.path().is_dir(), "the file was not renamed away");
+    assert_eq!(
+        names_in(&dir.0),
+        vec![FILE_NAME.to_string()],
+        "no corrupt-* backup"
+    );
+    assert!(matches!(
+        store.save(&Settings::default()),
+        Err(SettingsError::ReadOnly)
+    ));
+    // Once the problem is gone the next load works and saving is allowed again.
+    fs::remove_dir(store.path()).unwrap();
+    assert!(matches!(store.load().status, LoadStatus::Created));
+    store.save(&Settings::default()).unwrap();
+}
+
+#[test]
+fn concurrent_saves_use_distinct_temp_files_and_leave_a_valid_file() {
+    let dir = TempDir::new();
+    let base = two_cards();
+    std::thread::scope(|sc| {
+        for i in 0..4_i64 {
+            let (path, mut s) = (dir.0.clone(), base.clone());
+            sc.spawn(move || {
+                let store = SettingsStore::in_dir(path);
+                for j in 0..10_i64 {
+                    s.cards[0].placement.x = i * 100 + j;
+                    store.save(&s).unwrap();
+                }
+            });
+        }
+    });
+    assert_eq!(
+        names_in(&dir.0),
+        vec![FILE_NAME.to_string()],
+        "no temp left over"
+    );
+    let out = SettingsStore::in_dir(&dir.0).load();
+    assert!(matches!(out.status, LoadStatus::Loaded));
+}

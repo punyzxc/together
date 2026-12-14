@@ -117,6 +117,28 @@ pub struct HotkeyPlan {
     pub failures: Vec<HotkeyFailure>,
 }
 
+/// The marker failure: no way to leave click-through is registered.
+pub fn exit_unavailable() -> HotkeyFailure {
+    HotkeyFailure {
+        action: HotkeyAction::ToggleClickThrough,
+        kind: HotkeyFailureKind::ExitUnavailable,
+    }
+}
+
+/// True if the failures say the exit hotkey is lost. The app must then refuse
+/// to enable click-through.
+pub fn exit_hotkey_lost(failures: &[HotkeyFailure]) -> bool {
+    failures.contains(&exit_unavailable())
+}
+
+/// The fallback to try when registering `failed` for click-through failed
+/// after the availability probe passed; `None` if `failed` already is the fallback.
+pub fn fallback_after_failed_registration(failed: Hotkey) -> Option<Hotkey> {
+    Hotkey::parse(FALLBACK_EXIT_CLICK_THROUGH)
+        .ok()
+        .filter(|&f| f != failed)
+}
+
 /// Pure planning: parses the settings strings and asks `is_free` whether a
 /// combination can be used. A failed click-through key is reported but replaced
 /// by [`FALLBACK_EXIT_CLICK_THROUGH`] (if that is free) so the exit never disappears.
@@ -144,8 +166,10 @@ pub fn plan_registration(hotkeys: &Hotkeys, is_free: &dyn Fn(Hotkey) -> bool) ->
             if let Ok(hotkey) = Hotkey::parse(FALLBACK_EXIT_CLICK_THROUGH) {
                 if is_free(hotkey) {
                     plan.registrations.push(PlannedHotkey { action, hotkey });
+                    continue;
                 }
             }
+            plan.failures.push(exit_unavailable());
         }
     }
     plan
@@ -190,5 +214,36 @@ mod tests {
         ] {
             assert!(Hotkey::parse(bad).is_err(), "{bad:?} must be rejected");
         }
+    }
+}
+
+#[cfg(test)]
+mod exit_tests {
+    use super::*;
+
+    #[test]
+    fn exit_lost_only_when_no_fallback_is_free() {
+        let hk = Hotkeys {
+            toggle_click_through: "Ctrl+Alt+C".into(),
+            toggle_cards: "Ctrl+Alt+H".into(),
+            open_window: "Ctrl+Alt+T".into(),
+        };
+        assert!(exit_hotkey_lost(
+            &plan_registration(&hk, &|_| false).failures
+        ));
+        let fb = Hotkey::parse(FALLBACK_EXIT_CLICK_THROUGH).unwrap();
+        let only_fb = plan_registration(&hk, &move |h| h == fb);
+        assert!(!exit_hotkey_lost(&only_fb.failures));
+        assert!(!exit_hotkey_lost(
+            &plan_registration(&hk, &|_| true).failures
+        ));
+    }
+
+    #[test]
+    fn failed_final_registration_falls_back_once() {
+        let fb = Hotkey::parse(FALLBACK_EXIT_CLICK_THROUGH).unwrap();
+        let other = Hotkey::parse("Ctrl+Alt+C").unwrap();
+        assert_eq!(fallback_after_failed_registration(other), Some(fb));
+        assert_eq!(fallback_after_failed_registration(fb), None);
     }
 }
