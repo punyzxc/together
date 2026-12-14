@@ -1,0 +1,177 @@
+import { Theme } from "../tokens.slint";
+import { Icons } from "../icons.slint";
+import { SourceState, Tone } from "../components/state.slint";
+import { Button, ButtonKind, ButtonSize, IconButton } from "../components/button.slint";
+import { Toggle } from "../components/toggle.slint";
+import { Select } from "../components/select.slint";
+import { StatusBadge } from "../components/status-badge.slint";
+import { Section, SectionHeader, SettingRow, PageHeader } from "../components/section.slint";
+import { Banner } from "../components/banner.slint";
+import { EmptyState } from "../components/empty-state.slint";
+import { PreviewTile } from "../components/preview-tile.slint";
+import { Hotkey } from "../components/keycap.slint";
+import { Icon } from "../components/icon.slint";
+
+// Главная: status, current source, found cameras, layout, overlay on/off, key behavior.
+export component HomeScreen inherits Rectangle {
+    in property <SourceState> state: SourceState.live;
+    in property <bool> click-through: false;
+    in-out property <bool> overlay-on: true;
+
+    property <bool> connected: state != SourceState.none && state != SourceState.searching;
+    property <SourceState> tile-state: state == SourceState.low-confidence ? SourceState.live : state;
+
+    VerticalLayout {
+        padding-left: Theme.space-8; padding-right: Theme.space-8;
+        padding-top: Theme.space-5; padding-bottom: Theme.space-6;
+        spacing: Theme.space-4;
+
+        PageHeader {
+            title: "Главная";
+            if root.connected: Button { text: "Сменить источник"; has-icon: true; icon: Icons.refresh-cw; }
+        }
+
+        // ---------- Empty: connect a call window ----------
+        if !root.connected: VerticalLayout {
+            vertical-stretch: 1;
+            alignment: center;
+            spacing: Theme.space-6;
+            EmptyState {
+                icon: Icons.plug;
+                title: "Подключите окно звонка";
+                body: "Откройте звонок в Discord и выберите его окно. Together покажет камеры участников отдельными карточками поверх других окон.";
+                Button { kind: ButtonKind.primary; size: ButtonSize.large; text: root.state == SourceState.searching ? "Ищем окна звонков" : "Выбрать окно звонка"; loading: root.state == SourceState.searching; }
+                Button { kind: ButtonKind.ghost; size: ButtonSize.large; text: "Как это работает"; }
+            }
+            HorizontalLayout {
+                alignment: center;
+                spacing: Theme.space-2;
+                Icon { source: Icons.lock; size: 14px; tint: Theme.text-secondary; }
+                Text {
+                    text: "Захват начнётся только после вашего выбора. Кадры не сохраняются и никуда не отправляются.";
+                    font-family: Theme.font; font-size: Theme.text-caption;
+                    color: Theme.text-secondary;
+                }
+            }
+        }
+
+        // ---------- State banners ----------
+        if root.state == SourceState.paused: Banner {
+            tone: Tone.warning; icon: Icons.pause;
+            title: "Окно звонка свёрнуто — показ на паузе";
+            body: "Карточки продолжат сами, как только окно снова откроется.";
+            Button { text: "Восстановить окно"; has-icon: true; icon: Icons.maximize-2; }
+        }
+        if root.state == SourceState.lost: Banner {
+            tone: Tone.danger; icon: Icons.unplug;
+            title: "Окно звонка закрыто";
+            body: "Когда звонок появится снова, Together предложит подключиться.";
+            Button { text: "Выбрать окно"; }
+        }
+        if root.state == SourceState.low-confidence: Banner {
+            tone: Tone.warning; icon: Icons.triangle-exclamation-point;
+            title: "Не удалось уверенно найти камеры";
+            body: "Проверьте рамки на превью или выделите камеры вручную.";
+            Button { kind: ButtonKind.primary; text: "Выделить вручную"; has-icon: true; icon: Icons.square-dashed; }
+        }
+        if root.connected && root.click-through && root.state == SourceState.live: Banner {
+            tone: Tone.accent; icon: Icons.mouse-pointer-click;
+            title: "Карточки пропускают клики";
+            body: "Чтобы снова двигать карточки, нажмите сочетание клавиш.";
+            Hotkey { keys: ["Ctrl", "Alt", "T"]; }
+        }
+
+        // ---------- Source ----------
+        if root.connected: Section {
+            pad: Theme.space-4;
+            HorizontalLayout {
+                spacing: Theme.space-3;
+                Rectangle {
+                    width: 40px; height: 40px;
+                    border-radius: Theme.radius-md;
+                    background: Theme.neutral-fill;
+                    Image { source: Icons.app-window; width: Theme.icon-md; height: Theme.icon-md; colorize: Theme.text-secondary; }
+                }
+                VerticalLayout {
+                    alignment: center; spacing: 2px;
+                    HorizontalLayout {
+                        spacing: Theme.space-2; alignment: start;
+                        Text { text: "Discord — звонок"; font-family: Theme.font; font-size: Theme.text-title; font-weight: Theme.weight-semibold; color: Theme.text-primary; vertical-alignment: center; }
+                        StatusBadge { state: root.state; }
+                    }
+                    Text {
+                        text: root.state == SourceState.live ? "Найдено камер: 2 · 30 кадров/с"
+                            : root.state == SourceState.paused ? "Найдено камер: 2 · кадры не поступают"
+                            : root.state == SourceState.lost ? "Окно больше недоступно"
+                            : "Найдено областей: 2 · уверенность низкая";
+                        font-family: Theme.font; font-size: Theme.text-small; color: Theme.text-secondary;
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                VerticalLayout {
+                    alignment: center;
+                    HorizontalLayout {
+                        spacing: Theme.space-3;
+                        alignment: end;
+                        Text {
+                            text: "Карточки на экране";
+                            font-family: Theme.font; font-size: Theme.text-body;
+                            color: root.state == SourceState.lost ? Theme.text-disabled : Theme.text-primary;
+                            vertical-alignment: center;
+                        }
+                        VerticalLayout { alignment: center; Toggle { checked <=> root.overlay-on; enabled: root.state != SourceState.lost; label: "Карточки на экране"; } }
+                    }
+                }
+            }
+        }
+
+        // ---------- Cameras ----------
+        if root.connected: Section {
+            SectionHeader {
+                title: "Камеры";
+                description: "Каждая камера становится отдельной карточкой на рабочем столе.";
+                Button { kind: ButtonKind.ghost; size: ButtonSize.small; text: "Исправить области"; has-icon: true; icon: Icons.square-dashed; }
+            }
+            HorizontalLayout {
+                height: 146px;
+                spacing: Theme.space-3;
+                PreviewTile { name: "Участник 1"; state: root.tile-state; show-region: root.state == SourceState.low-confidence; region-note: root.state == SourceState.low-confidence ? "41%" : ""; }
+                PreviewTile { name: "Вы"; state: root.tile-state; show-region: root.state == SourceState.low-confidence; region-note: root.state == SourceState.low-confidence ? "38%" : ""; }
+                Rectangle {
+                    border-radius: Theme.radius-md;
+                    border-width: Theme.border-width;
+                    border-color: Theme.border;
+                    VerticalLayout {
+                        alignment: center; spacing: Theme.space-2;
+                        HorizontalLayout { alignment: center; Image { source: Icons.plus; width: Theme.icon-md; height: Theme.icon-md; colorize: Theme.text-secondary; } }
+                        Text { text: "Добавить область"; font-family: Theme.font; font-size: Theme.text-small; color: Theme.text-secondary; horizontal-alignment: center; }
+                    }
+                }
+            }
+        }
+
+        // ---------- Layout + behavior ----------
+        if root.connected: HorizontalLayout {
+            spacing: Theme.space-4;
+            Section {
+                horizontal-stretch: 1;
+                pad: Theme.space-4;
+                SectionHeader { title: "Раскладка"; Button { kind: ButtonKind.ghost; size: ButtonSize.small; text: "Редактор"; } }
+                SettingRow { divider: false; title: "Расположение"; Select { value: "Вертикально, справа"; width: 200px; label: "Расположение"; } }
+                SettingRow { title: "Монитор"; Select { value: "Монитор 1 (основной)"; width: 200px; label: "Монитор"; } }
+            }
+            Section {
+                horizontal-stretch: 1;
+                pad: Theme.space-4;
+                SectionHeader { title: "Поведение"; }
+                SettingRow { divider: false; title: "Поверх всех окон"; Toggle { checked: true; label: "Поверх всех окон"; } }
+                SettingRow {
+                    title: "Пропускать клики";
+                    description: "Ctrl + Alt + T — вернуть управление";
+                    Toggle { checked: root.click-through; label: "Пропускать клики"; }
+                }
+            }
+        }
+        if root.connected: Rectangle { vertical-stretch: 1; }
+    }
+}

@@ -1,0 +1,89 @@
+import { Theme } from "../tokens.slint";
+import { Icons } from "../icons.slint";
+import { SourceState } from "state.slint";
+
+// Placeholder rectangle where the native live preview (T-13) is overlaid.
+// Paused/lost: veil + icon + text; a frozen frame is never presented as live.
+export component PreviewTile inherits Rectangle {
+    in property <string> name;            // "Участник 1", "Вы"
+    in property <SourceState> state: SourceState.live;
+    in property <bool> selected: false;
+    in property <bool> show-region: false; // dashed detection frame (Источники)
+    in property <string> region-note;      // e.g. "уверенность 92%"
+
+    border-radius: Theme.radius-md;
+    background: Theme.media;
+    clip: true;
+    accessible-role: image;
+    accessible-label: name;
+
+    // Neutral silhouette = "video goes here", not a fake frame.
+    VerticalLayout {
+        alignment: center;
+        spacing: Theme.space-2;
+        HorizontalLayout {
+            alignment: center;
+            Image {
+                source: Icons.user;
+                width: min(root.height * 0.32, 48px); height: self.width;
+                colorize: Theme.border;
+            }
+        }
+    }
+    if root.state == SourceState.paused || root.state == SourceState.lost: Rectangle {
+        background: Theme.scrim;
+        VerticalLayout {
+            alignment: center;
+            spacing: Theme.space-2;
+            HorizontalLayout {
+                alignment: center;
+                Image {
+                    source: root.state == SourceState.paused ? Icons.pause : Icons.unplug;
+                    width: Theme.icon-md; height: Theme.icon-md;
+                    colorize: Theme.text-primary;
+                }
+            }
+            Text {
+                text: root.state == SourceState.paused ? "Пауза" : "Нет сигнала";
+                font-family: Theme.font; font-size: Theme.text-small; font-weight: Theme.weight-medium;
+                color: Theme.text-primary;
+                horizontal-alignment: center;
+            }
+        }
+    }
+    if root.show-region: Rectangle {
+        x: 8px; y: 8px; width: parent.width - 16px; height: parent.height - 16px;
+        border-radius: Theme.radius-sm;
+        border-width: 1.5px;
+        border-color: Theme.accent;
+    }
+    // Name chip, bottom-left.
+    Rectangle {
+        x: Theme.space-2; y: parent.height - self.height - Theme.space-2;
+        height: 22px;
+        width: chip.preferred-width;
+        border-radius: Theme.radius-xs;
+        background: Theme.scrim;
+        chip := HorizontalLayout {
+            padding-left: 6px; padding-right: 6px;
+            spacing: 4px;
+            Text {
+                text: root.name;
+                font-family: Theme.font; font-size: Theme.text-caption; font-weight: Theme.weight-medium;
+                color: Theme.text-primary;
+                vertical-alignment: center;
+            }
+            if root.region-note != "": Text {
+                text: "· " + root.region-note;
+                font-family: Theme.font; font-size: Theme.text-caption;
+                color: Theme.text-secondary;
+                vertical-alignment: center;
+            }
+        }
+    }
+    if root.selected: Rectangle {
+        border-radius: root.border-radius;
+        border-width: Theme.focus-width;
+        border-color: Theme.accent;
+    }
+}

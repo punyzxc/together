@@ -52,5 +52,20 @@ fn main() {
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../shots"));
     std::fs::create_dir_all(&out).expect("out dir");
-    shot(&out, "spike", |ui| ui.set_screen(0));
+    for dark in [true, false] {
+        let theme = if dark { "dark" } else { "light" };
+        let cfg = |ui: &Preview, screen: i32, state: SourceState, ct: bool| {
+            ui.global::<Theme>().set_dark(dark);
+            ui.global::<Theme>().set_reduced_motion(true);
+            ui.set_screen(screen);
+            ui.set_state(state);
+            ui.set_click_through(ct);
+        };
+        shot(&out, &format!("home-live-{theme}"), |ui| cfg(ui, 0, SourceState::Live, false));
+        shot(&out, &format!("home-empty-{theme}"), |ui| cfg(ui, 0, SourceState::None, false));
+        shot(&out, &format!("home-paused-{theme}"), |ui| cfg(ui, 0, SourceState::Paused, false));
+        shot(&out, &format!("home-lost-{theme}"), |ui| cfg(ui, 0, SourceState::Lost, false));
+        shot(&out, &format!("home-lowconf-{theme}"), |ui| cfg(ui, 0, SourceState::LowConfidence, false));
+        shot(&out, &format!("home-clickthrough-{theme}"), |ui| cfg(ui, 0, SourceState::Live, true));
+    }
 }

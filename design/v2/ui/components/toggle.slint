@@ -1,0 +1,56 @@
+import { Theme, Motion } from "../tokens.slint";
+import { DemoState } from "state.slint";
+
+// Switch. Off: outlined track (border-strong, 3:1). On: accent track, on-accent knob.
+export component Toggle inherits Rectangle {
+    in-out property <bool> checked;
+    in property <bool> enabled: true;
+    in property <string> label; // accessible name (visible label lives in the row)
+    in property <DemoState> demo: DemoState.none;
+    callback toggled(bool);
+
+    property <bool> hovered: enabled && (ta.has-hover || demo == DemoState.hover);
+    property <bool> focused: enabled && (fs.has-focus || demo == DemoState.focus);
+
+    width: 36px;
+    height: 20px;
+    border-radius: self.height / 2;
+    background: !enabled ? (checked ? Theme.text-disabled : transparent)
+        : checked ? (hovered ? Theme.accent-hover : Theme.accent)
+        : (hovered ? Theme.hover-layer : transparent);
+    border-width: checked ? 0 : 1.5px;
+    border-color: enabled ? Theme.border-strong : Theme.text-disabled;
+    animate background { duration: Motion.dur-base; easing: Motion.ease-color; }
+    accessible-role: switch;
+    accessible-checked: checked;
+    accessible-label: label;
+    accessible-enabled: enabled;
+
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if (e.text == " ") { root.checked = !root.checked; root.toggled(root.checked); return accept; }
+            reject
+        }
+    }
+    knob := Rectangle {
+        property <length> size: root.checked ? 14px : 12px;
+        width: self.size; height: self.size;
+        x: root.checked ? root.width - self.size - 3px : 4px;
+        y: (root.height - self.size) / 2;
+        border-radius: self.size / 2;
+        background: !root.enabled ? (root.checked ? Theme.bg : Theme.text-disabled)
+            : root.checked ? Theme.on-accent : Theme.text-secondary;
+        animate x, width, height { duration: Motion.dur-base; easing: Motion.ease-out; }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.checked = !root.checked; root.toggled(root.checked); }
+    }
+    if root.focused: Rectangle {
+        x: -3px; y: -3px; width: root.width + 6px; height: root.height + 6px;
+        border-radius: self.height / 2;
+        border-width: Theme.focus-width; border-color: Theme.focus-ring;
+    }
+}

@@ -1,0 +1,55 @@
+import { Theme } from "../tokens.slint";
+import { Tone } from "state.slint";
+
+// Inline state banner (paused / lost / low confidence / click-through). Actions via @children.
+export component Banner inherits Rectangle {
+    in property <Tone> tone: Tone.neutral;
+    in property <image> icon;
+    in property <string> title;
+    in property <string> body;
+
+    property <color> tone-color: tone == Tone.warning ? Theme.warning : tone == Tone.danger ? Theme.danger
+        : tone == Tone.success ? Theme.success : tone == Tone.accent ? Theme.accent : Theme.text-secondary;
+    property <color> tone-bg: tone == Tone.warning ? Theme.warning-subtle : tone == Tone.danger ? Theme.danger-subtle
+        : tone == Tone.success ? Theme.success-subtle : tone == Tone.accent ? Theme.accent-subtle : Theme.hover-layer;
+
+    background: Theme.surface;
+    border-radius: Theme.radius-lg;
+    border-width: Theme.border-width;
+    border-color: Theme.border;
+    accessible-role: text;
+    accessible-label: title + ". " + body;
+
+    HorizontalLayout {
+        padding: Theme.space-3;
+        padding-left: Theme.space-4;
+        spacing: Theme.space-3;
+        Rectangle {
+            width: 32px; height: 32px;
+            border-radius: Theme.radius-md;
+            background: root.tone-bg;
+            Image { source: root.icon; width: Theme.icon-sm + 2px; height: Theme.icon-sm + 2px; colorize: root.tone-color; }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.title;
+                font-family: Theme.font; font-size: Theme.text-body; font-weight: Theme.weight-semibold;
+                color: Theme.text-primary;
+            }
+            if root.body != "": Text {
+                text: root.body;
+                font-family: Theme.font; font-size: Theme.text-small;
+                color: Theme.text-secondary;
+                wrap: word-wrap;
+            }
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: Theme.space-2;
+            VerticalLayout { alignment: center; HorizontalLayout { spacing: Theme.space-2; @children } }
+        }
+    }
+}

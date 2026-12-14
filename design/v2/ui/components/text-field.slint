@@ -1,0 +1,54 @@
+import { Theme, Motion } from "../tokens.slint";
+import { DemoState } from "state.slint";
+
+export component TextField inherits VerticalLayout {
+    in-out property <string> text;
+    in property <string> placeholder;
+    in property <bool> enabled: true;
+    in property <string> error;       // non-empty = error state + message
+    in property <string> helper;
+    in property <string> label;
+    in property <DemoState> demo: DemoState.none;
+    callback edited(string);
+
+    property <bool> focused: enabled && (input.has-focus || demo == DemoState.focus);
+    property <bool> hovered: enabled && (ta.has-hover || demo == DemoState.hover);
+    spacing: Theme.space-1;
+
+    box := Rectangle {
+        height: Theme.control-md;
+        border-radius: Theme.radius-sm;
+        background: root.enabled ? Theme.control-fill : Theme.hover-layer;
+        border-width: root.focused || root.error != "" ? 1.5px : Theme.border-width;
+        border-color: !root.enabled ? Theme.border : root.error != "" ? Theme.danger
+            : root.focused ? Theme.focus-ring : root.hovered ? Theme.text-secondary : Theme.border-strong;
+        animate border-color { duration: Motion.dur-fast; easing: Motion.ease-color; }
+        ta := TouchArea { mouse-cursor: text; clicked => { input.focus(); } }
+        input := TextInput {
+            x: Theme.space-3; width: parent.width - 2 * Theme.space-3;
+            text <=> root.text;
+            enabled: root.enabled;
+            font-family: Theme.font; font-size: Theme.text-small;
+            color: root.enabled ? Theme.text-primary : Theme.text-disabled;
+            selection-background-color: Theme.accent-subtle;
+            selection-foreground-color: Theme.text-primary;
+            vertical-alignment: center;
+            single-line: true;
+            accessible-role: text-input;
+            accessible-label: root.label;
+            edited => { root.edited(self.text); }
+        }
+        if root.text == "": Text {
+            x: Theme.space-3;
+            text: root.placeholder;
+            font-family: Theme.font; font-size: Theme.text-small;
+            color: Theme.text-secondary;
+            vertical-alignment: center;
+        }
+    }
+    if root.error != "" || root.helper != "": Text {
+        text: root.error != "" ? root.error : root.helper;
+        font-family: Theme.font; font-size: Theme.text-caption;
+        color: root.error != "" ? Theme.danger : Theme.text-secondary;
+    }
+}

@@ -1,0 +1,44 @@
+import { Theme } from "../tokens.slint";
+
+// Centered empty state. Calm: one icon, one title (18/600), one sentence, actions.
+export component EmptyState inherits VerticalLayout {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> body;
+    alignment: center;
+    spacing: Theme.space-3;
+    HorizontalLayout {
+        alignment: center;
+        Rectangle {
+            width: 48px; height: 48px;
+            border-radius: Theme.radius-lg;
+            background: Theme.accent-subtle;
+            Image { source: root.icon; width: Theme.icon-lg; height: Theme.icon-lg; colorize: Theme.accent; }
+        }
+    }
+    Rectangle { height: Theme.space-1; }
+    Text {
+        text: root.title;
+        font-family: Theme.font; font-size: Theme.text-display; font-weight: Theme.weight-semibold;
+        color: Theme.text-primary;
+        horizontal-alignment: center;
+    }
+    HorizontalLayout {
+        alignment: center;
+        Text {
+            width: 440px;
+            text: root.body;
+            font-family: Theme.font; font-size: Theme.text-body;
+            line-height-factor: Theme.line-body;
+            color: Theme.text-secondary;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+    Rectangle { height: Theme.space-2; }
+    HorizontalLayout {
+        alignment: center;
+        spacing: Theme.space-2;
+        @children
+    }
+}

@@ -1,0 +1,95 @@
+import { Theme, Motion } from "../tokens.slint";
+import { Icons } from "../icons.slint";
+import { DemoState, SourceState } from "state.slint";
+import { StatusBadge } from "status-badge.slint";
+
+// Generic row with leading icon, title, meta line and trailing slot (@children).
+export component ListItem inherits Rectangle {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> meta;
+    in property <bool> selected;
+    in property <bool> enabled: true;
+    in property <bool> divider: false;
+    in property <DemoState> demo: DemoState.none;
+    callback clicked();
+
+    property <bool> hovered: enabled && (ta.has-hover || demo == DemoState.hover);
+    property <bool> focused: enabled && (fs.has-focus || demo == DemoState.focus);
+
+    min-height: 52px;
+    border-radius: Theme.radius-md;
+    background: selected ? Theme.accent-subtle : hovered ? Theme.hover-layer : transparent;
+    animate background { duration: Motion.dur-fast; easing: Motion.ease-color; }
+    accessible-role: list-item;
+    accessible-label: title;
+    accessible-item-selected: selected;
+
+    fs := FocusScope { enabled: root.enabled; }
+    ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: Theme.space-3; padding-right: Theme.space-3;
+        padding-top: Theme.space-2; padding-bottom: Theme.space-2;
+        spacing: Theme.space-3;
+        Rectangle {
+            width: 32px; height: 32px;
+            border-radius: Theme.radius-sm;
+            background: root.selected ? Theme.accent-subtle : Theme.neutral-fill;
+            Image {
+                source: root.icon; width: Theme.icon-sm; height: Theme.icon-sm;
+                colorize: !root.enabled ? Theme.text-disabled : root.selected ? Theme.accent : Theme.text-secondary;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.title;
+                font-family: Theme.font; font-size: Theme.text-body; font-weight: Theme.weight-medium;
+                color: root.enabled ? Theme.text-primary : Theme.text-disabled;
+                overflow: elide;
+            }
+            if root.meta != "": Text {
+                text: root.meta;
+                font-family: Theme.font; font-size: Theme.text-caption;
+                color: root.enabled ? Theme.text-secondary : Theme.text-disabled;
+                overflow: elide;
+            }
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: Theme.space-2;
+            @children
+        }
+    }
+    if root.focused: Rectangle {
+        border-radius: root.border-radius;
+        border-width: Theme.focus-width; border-color: Theme.focus-ring;
+    }
+}
+
+// Source row for Источники: window, detected kind, capture state.
+export component SourceRow inherits ListItem {
+    in property <string> kind-label;      // "Discord", "Браузер"
+    in property <SourceState> state: SourceState.none;
+    in property <bool> show-state: false;
+    icon: Icons.app-window;
+    if root.kind-label != "": Rectangle {
+        height: 20px;
+        border-radius: Theme.radius-xs;
+        background: Theme.hover-layer;
+        border-width: Theme.border-width;
+        border-color: Theme.border;
+        HorizontalLayout {
+            padding-left: 6px; padding-right: 6px;
+            Text {
+                text: root.kind-label;
+                font-family: Theme.font; font-size: Theme.text-caption; font-weight: Theme.weight-medium;
+                color: root.enabled ? Theme.text-secondary : Theme.text-disabled;
+                vertical-alignment: center;
+            }
+        }
+    }
+    if root.show-state: StatusBadge { state: root.state; }
+}

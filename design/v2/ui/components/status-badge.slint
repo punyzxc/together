@@ -1,0 +1,57 @@
+import { Theme, Motion } from "../tokens.slint";
+import { Icons } from "../icons.slint";
+import { SourceState } from "state.slint";
+import { Icon } from "icon.slint";
+
+// Capture/source status pill. Color is never the only signal: dot/icon + text.
+export component StatusBadge inherits Rectangle {
+    in property <SourceState> state: SourceState.live;
+    in property <string> text-override;
+
+    property <color> tone: state == SourceState.live ? Theme.success
+        : state == SourceState.paused ? Theme.warning
+        : state == SourceState.lost ? Theme.danger
+        : state == SourceState.low-confidence ? Theme.warning
+        : Theme.text-secondary;
+    property <string> label: text-override != "" ? text-override
+        : state == SourceState.live ? "Идёт показ"
+        : state == SourceState.paused ? "На паузе"
+        : state == SourceState.lost ? "Окно закрыто"
+        : state == SourceState.low-confidence ? "Нужна проверка"
+        : state == SourceState.searching ? "Поиск…"
+        : "Не подключено";
+
+    height: 22px;
+    horizontal-stretch: 0;
+    border-radius: Theme.radius-full;
+    background: state == SourceState.live ? Theme.success-subtle
+        : state == SourceState.paused || state == SourceState.low-confidence ? Theme.warning-subtle
+        : state == SourceState.lost ? Theme.danger-subtle
+        : Theme.hover-layer;
+    animate background { duration: Motion.dur-base; easing: Motion.ease-color; }
+    accessible-role: text;
+    accessible-label: label;
+
+    HorizontalLayout {
+        padding-left: Theme.space-2; padding-right: Theme.space-2 + 2px;
+        spacing: 6px;
+        alignment: start;
+        if root.state == SourceState.live || root.state == SourceState.none: Rectangle {
+            width: 6px;
+            Rectangle { width: 6px; height: 6px; border-radius: 3px; background: root.tone; }
+        }
+        if root.state == SourceState.paused: Icon { source: Icons.pause; size: 12px; tint: root.tone; }
+        if root.state == SourceState.lost: Icon { source: Icons.unplug; size: 12px; tint: root.tone; }
+        if root.state == SourceState.low-confidence: Icon { source: Icons.triangle-exclamation-point; size: 12px; tint: root.tone; }
+        if root.state == SourceState.searching: Icon {
+            source: Icons.loader-circle; size: 12px; tint: root.tone;
+            rotation: Theme.reduced-motion ? 0deg : mod(animation-tick() / 1ms, 900) / 900 * 360deg;
+        }
+        Text {
+            text: root.label;
+            font-family: Theme.font; font-size: Theme.text-caption; font-weight: Theme.weight-medium;
+            color: root.tone;
+            vertical-alignment: center;
+        }
+    }
+}

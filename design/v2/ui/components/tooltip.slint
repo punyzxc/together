@@ -1,0 +1,34 @@
+import { Theme } from "../tokens.slint";
+import { Keycap } from "keycap.slint";
+
+// Shown after 500 ms hover (no delay when moving between toolbar buttons); fades in dur-fast.
+export component Tooltip inherits Rectangle {
+    in property <string> text;
+    in property <[string]> keys;
+    height: 28px;
+    horizontal-stretch: 0;
+    background: Theme.elevated;
+    border-radius: Theme.radius-sm;
+    border-width: Theme.border-width;
+    border-color: Theme.border;
+    drop-shadow-blur: Theme.shadow-popover-blur;
+    drop-shadow-offset-y: Theme.shadow-popover-y;
+    drop-shadow-color: Theme.shadow;
+    accessible-role: text;
+    accessible-label: text;
+    HorizontalLayout {
+        padding-left: Theme.space-2; padding-right: Theme.space-1 + 1px;
+        spacing: Theme.space-2;
+        Text {
+            text: root.text;
+            font-family: Theme.font; font-size: Theme.text-caption;
+            color: Theme.text-primary;
+            vertical-alignment: center;
+        }
+        HorizontalLayout {
+            spacing: 2px;
+            padding-top: 3px; padding-bottom: 3px;
+            for k in root.keys: Keycap { key: k; height: 20px; }
+        }
+    }
+}

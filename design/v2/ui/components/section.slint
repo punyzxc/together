@@ -1,0 +1,107 @@
+import { Theme } from "../tokens.slint";
+
+// Section title + optional description; trailing actions via @children.
+export component SectionHeader inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> description;
+    spacing: Theme.space-3;
+    VerticalLayout {
+        alignment: center;
+        spacing: 2px;
+        horizontal-stretch: 1;
+        Text {
+            text: root.title;
+            font-family: Theme.font; font-size: Theme.text-title; font-weight: Theme.weight-semibold;
+            color: Theme.text-primary;
+            accessible-role: text;
+        }
+        if root.description != "": Text {
+            text: root.description;
+            font-family: Theme.font; font-size: Theme.text-small;
+            color: Theme.text-secondary;
+            wrap: word-wrap;
+        }
+    }
+    HorizontalLayout {
+        alignment: end;
+        spacing: Theme.space-2;
+        @children
+    }
+}
+
+// The one container level: a matte surface. Never nest a Section inside a Section.
+export component Section inherits Rectangle {
+    in property <length> pad: Theme.space-4;
+    background: Theme.surface;
+    border-radius: Theme.radius-lg;
+    border-width: Theme.border-width;
+    border-color: Theme.border;
+    VerticalLayout {
+        padding: root.pad;
+        spacing: Theme.space-3;
+        @children
+    }
+}
+
+// Settings row: label/description left, control right; hairline divider above when `divider`.
+export component SettingRow inherits VerticalLayout {
+    in property <string> title;
+    in property <string> description;
+    in property <bool> divider: true;
+    in property <bool> enabled: true;
+    if root.divider: Rectangle { height: 1px; background: Theme.border; }
+    HorizontalLayout {
+        min-height: Theme.row-height;
+        spacing: Theme.space-4;
+        padding-top: Theme.space-2; padding-bottom: Theme.space-2;
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.title;
+                font-family: Theme.font; font-size: Theme.text-body;
+                color: root.enabled ? Theme.text-primary : Theme.text-disabled;
+            }
+            if root.description != "": Text {
+                text: root.description;
+                font-family: Theme.font; font-size: Theme.text-caption;
+                color: root.enabled ? Theme.text-secondary : Theme.text-disabled;
+                wrap: word-wrap;
+            }
+        }
+        HorizontalLayout {
+            alignment: end;
+            VerticalLayout { alignment: center; @children }
+        }
+    }
+}
+
+// Page title row (20/600). Largest text in the app; no marketing headings.
+export component PageHeader inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> subtitle;
+    spacing: Theme.space-3;
+    height: 48px;
+    VerticalLayout {
+        alignment: center;
+        spacing: 2px;
+        horizontal-stretch: 1;
+        Text {
+            text: root.title;
+            font-family: Theme.font; font-size: Theme.text-heading; font-weight: Theme.weight-semibold;
+            color: Theme.text-primary;
+            accessible-role: text;
+        }
+        if root.subtitle != "": Text {
+            text: root.subtitle;
+            font-family: Theme.font; font-size: Theme.text-small;
+            color: Theme.text-secondary;
+        }
+    }
+    HorizontalLayout {
+        alignment: end;
+        spacing: Theme.space-2;
+        VerticalLayout { alignment: center; HorizontalLayout { spacing: Theme.space-2; @children } }
+    }
+}
