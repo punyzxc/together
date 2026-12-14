@@ -1,0 +1,54 @@
+import { AboutSlint, Palette } from "std-widgets.slint";
+import { Theme } from "../tokens.slint";
+import { Icons } from "../icons.slint";
+import { Section, SectionHeader, SettingRow, PageHeader } from "../components/section.slint";
+import { LogoMark } from "../components/logo.slint";
+import { Button, ButtonKind, ButtonSize } from "../components/button.slint";
+
+// О программе. AboutSlint is REQUIRED by the Slint Royalty-free 2.0 license (ADR-0006).
+export component AboutScreen inherits Rectangle {
+    // Keep std-widgets palette (AboutSlint artwork) in sync with the app theme.
+    property <bool> dark: Theme.dark;
+    init => { Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light; }
+    changed dark => { Palette.color-scheme = self.dark ? ColorScheme.dark : ColorScheme.light; }
+    VerticalLayout {
+        padding-left: Theme.space-8; padding-right: Theme.space-8;
+        padding-top: Theme.space-5; padding-bottom: Theme.space-6;
+        spacing: Theme.space-4;
+        PageHeader { title: "О программе"; }
+        Section {
+            HorizontalLayout {
+                spacing: Theme.space-4;
+                Rectangle {
+                    width: 64px; height: 64px;
+                    border-radius: 15px;
+                    background: Theme.brand;
+                    LogoMark { width: 40px; tint: Theme.brand-ink; }
+                }
+                VerticalLayout {
+                    alignment: center; spacing: 2px;
+                    Text { text: "Together"; font-family: Theme.font; font-size: Theme.text-heading; font-weight: Theme.weight-semibold; color: Theme.text-primary; }
+                    Text { text: "Версия 0.1.0 · дизайн-превью"; font-family: Theme.font; font-size: Theme.text-small; color: Theme.text-secondary; }
+                    Text { text: "Discord обеспечивает связь. Together обеспечивает пользовательский опыт."; font-family: Theme.font; font-size: Theme.text-small; color: Theme.text-secondary; }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.space-4;
+            Section {
+                horizontal-stretch: 1;
+                SectionHeader { title: "Лицензии"; }
+                SettingRow { divider: false; title: "Slint"; description: "Royalty-free License 2.0"; }
+                SettingRow { title: "Inter"; description: "SIL Open Font License 1.1"; }
+                SettingRow { title: "Lucide"; description: "ISC; иконки из Feather — MIT"; }
+            }
+            Section {
+                width: 340px;
+                SectionHeader { title: "Интерфейс на Slint"; }
+                AboutSlint { height: 150px; }
+            }
+        }
+        Rectangle { vertical-stretch: 1; }
+    }
+}

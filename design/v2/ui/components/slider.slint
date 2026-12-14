@@ -1,0 +1,74 @@
+import { Theme, Motion } from "../tokens.slint";
+import { DemoState } from "state.slint";
+
+export component Slider inherits Rectangle {
+    in-out property <float> value: 0.5;   // 0..1
+    in property <bool> enabled: true;
+    in property <string> label;
+    in property <DemoState> demo: DemoState.none;
+    callback changed(float);
+
+    property <bool> hovered: enabled && (ta.has-hover || demo == DemoState.hover);
+    property <bool> pressed: enabled && (ta.pressed || demo == DemoState.pressed);
+    property <bool> focused: enabled && (fs.has-focus || demo == DemoState.focus);
+    property <length> thumb: 16px;
+
+    height: 20px;
+    min-width: 120px;
+    accessible-role: slider;
+    accessible-label: label;
+    accessible-value: round(value * 100) + "%";
+
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if (e.text == Key.RightArrow) { root.value = min(1, root.value + 0.05); root.changed(root.value); return accept; }
+            if (e.text == Key.LeftArrow) { root.value = max(0, root.value - 0.05); root.changed(root.value); return accept; }
+            reject
+        }
+    }
+    Rectangle { // track
+        y: (root.height - 4px) / 2; height: 4px;
+        border-radius: 2px;
+        background: Theme.dark ? Theme.neutral-fill-pressed : Theme.border;
+    }
+    Rectangle { // fill
+        y: (root.height - 4px) / 2; height: 4px;
+        x: 0; width: root.value * (root.width - root.thumb) + root.thumb / 2;
+        border-radius: 2px;
+        background: root.enabled ? Theme.accent : Theme.text-disabled;
+    }
+    Rectangle { // thumb
+        width: root.thumb; height: root.thumb;
+        x: root.value * (root.width - root.thumb);
+        y: (root.height - root.thumb) / 2;
+        border-radius: root.thumb / 2;
+        background: Theme.knob;
+        border-width: root.enabled ? (root.pressed ? 5px : root.hovered ? 4.5px : 4px) : 4px;
+        border-color: root.enabled ? Theme.accent : Theme.text-disabled;
+        drop-shadow-blur: Theme.shadow-raised-blur;
+        drop-shadow-offset-y: Theme.shadow-raised-y;
+        drop-shadow-color: Theme.shadow;
+        animate border-width { duration: Motion.dur-fast; easing: Motion.ease-out; }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if (self.pressed) {
+                root.value = max(0, min(1, (self.mouse-x - root.thumb / 2) / (root.width - root.thumb)));
+                root.changed(root.value);
+            }
+        }
+        moved => {
+            root.value = max(0, min(1, (self.mouse-x - root.thumb / 2) / (root.width - root.thumb)));
+            root.changed(root.value);
+        }
+    }
+    if root.focused: Rectangle {
+        x: root.value * (root.width - root.thumb) - 3px; y: (root.height - root.thumb) / 2 - 3px;
+        width: root.thumb + 6px; height: root.thumb + 6px;
+        border-radius: self.width / 2;
+        border-width: Theme.focus-width; border-color: Theme.focus-ring;
+    }
+}

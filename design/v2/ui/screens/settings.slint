@@ -1,0 +1,78 @@
+import { Theme } from "../tokens.slint";
+import { Icons } from "../icons.slint";
+import { Button, ButtonKind, ButtonSize } from "../components/button.slint";
+import { Toggle } from "../components/toggle.slint";
+import { Segmented } from "../components/segmented.slint";
+import { Section, SectionHeader, SettingRow, PageHeader } from "../components/section.slint";
+import { Hotkey } from "../components/keycap.slint";
+import { Icon } from "../components/icon.slint";
+
+component Promise inherits HorizontalLayout {
+    in property <string> text;
+    spacing: Theme.space-2;
+    Icon { source: Icons.check; size: 14px; tint: Theme.success; }
+    Text { text: root.text; font-family: Theme.font; font-size: Theme.text-small; color: Theme.text-primary; horizontal-stretch: 1; wrap: word-wrap; }
+}
+
+// Настройки. No microphone/camera settings: Together never touches them.
+export component SettingsScreen inherits Rectangle {
+    in property <int> perf: 1;
+    VerticalLayout {
+        padding-left: Theme.space-8; padding-right: Theme.space-8;
+        padding-top: Theme.space-5; padding-bottom: Theme.space-5;
+        spacing: Theme.space-4;
+        PageHeader { title: "Настройки"; }
+        HorizontalLayout {
+            spacing: Theme.space-4;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: Theme.space-3;
+                Section {
+                    SectionHeader { title: "Производительность"; }
+                    Segmented { items: ["Эко", "Баланс", "Качество"]; current: root.perf; }
+                    Text {
+                        text: root.perf == 0 ? "15 кадров/с — меньше всего нагрузки." : root.perf == 1 ? "30 кадров/с — подходит почти всегда." : "До 60 кадров/с — плавнее, но выше нагрузка.";
+                        font-family: Theme.font; font-size: Theme.text-caption; color: Theme.text-secondary;
+                    }
+                }
+                Section {
+                    SectionHeader { title: "Карточки"; }
+                    SettingRow { divider: false; title: "Поверх всех окон"; Toggle { checked: true; label: "Поверх всех окон"; } }
+                    SettingRow { title: "Панель при наведении"; description: "Переместить, закрепить, оформление"; Toggle { checked: true; label: "Панель при наведении"; } }
+                    SettingRow { title: "Пауза при свёрнутом звонке"; description: "Показывать «Пауза», а не последний кадр"; Toggle { checked: true; enabled: false; label: "Пауза при свёрнутом звонке"; } }
+                }
+                Section {
+                    SectionHeader { title: "Горячие клавиши"; Button { kind: ButtonKind.ghost; size: ButtonSize.small; text: "Изменить"; } }
+                    SettingRow { divider: false; title: "Показать или скрыть карточки"; Hotkey { keys: ["Ctrl", "Alt", "O"]; } }
+                    SettingRow { title: "Пропускать клики"; Hotkey { keys: ["Ctrl", "Alt", "T"]; } }
+                    SettingRow { title: "Открыть Together"; Hotkey { keys: ["Ctrl", "Alt", "G"]; } }
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: Theme.space-3;
+                Section {
+                    SectionHeader { title: "Тема"; }
+                    Segmented { items: ["Как в системе", "Тёмная", "Светлая"]; current: Theme.dark ? 1 : 2; }
+                }
+                Section {
+                    SectionHeader { title: "Запуск"; }
+                    SettingRow { divider: false; title: "Запускать вместе с Windows"; Toggle { checked: false; label: "Запускать вместе с Windows"; } }
+                    SettingRow { title: "При закрытии сворачивать в трей"; Toggle { checked: true; label: "При закрытии сворачивать в трей"; } }
+                }
+                Section {
+                    SectionHeader { title: "Диагностика"; }
+                    SettingRow { divider: false; title: "Показывать FPS и нагрузку"; Toggle { checked: false; label: "Показывать FPS и нагрузку"; } }
+                    SettingRow { title: "Журнал работы"; description: "Без заголовков окон и личных данных"; Button { size: ButtonSize.small; text: "Открыть папку"; } }
+                }
+                Section {
+                    SectionHeader { title: "Приватность"; }
+                    Promise { text: "Захват только окна, которое вы выбрали"; }
+                    Promise { text: "Кадры не сохраняются и не уходят в сеть"; }
+                    Promise { text: "Без аккаунта и телеметрии; микрофон и камера не используются"; }
+                }
+            }
+        }
+        Rectangle { vertical-stretch: 1; }
+    }
+}

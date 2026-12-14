@@ -1,0 +1,59 @@
+import { Theme, Motion } from "../tokens.slint";
+import { DemoState } from "state.slint";
+
+// Segmented control: inset track, selected segment is a raised neutral chip (not accent:
+// accent is reserved for primary actions, on-states and focus).
+export component Segmented inherits Rectangle {
+    in property <[string]> items;
+    in-out property <int> current: 0;
+    in property <bool> enabled: true;
+    in property <int> demo-hover: -1;   // gallery: force hover on a segment
+    in property <bool> demo-focus: false;
+    callback changed(int);
+
+    height: Theme.control-md;
+    border-radius: Theme.radius-sm + 2px;
+    background: Theme.control-fill;
+    border-width: Theme.border-width;
+    border-color: Theme.border;
+    accessible-role: tab-list;
+
+    fs := FocusScope { enabled: root.enabled; }
+    HorizontalLayout {
+        padding: 3px;
+        spacing: 2px;
+        for item[i] in root.items: seg := Rectangle {
+            horizontal-stretch: 1;
+            border-radius: Theme.radius-sm;
+            background: root.current == i ? Theme.neutral-fill
+                : (root.enabled && (seg-ta.has-hover || root.demo-hover == i)) ? Theme.hover-layer : transparent;
+            drop-shadow-blur: root.current == i ? Theme.shadow-raised-blur : 0;
+            drop-shadow-offset-y: root.current == i ? Theme.shadow-raised-y : 0;
+            drop-shadow-color: Theme.shadow;
+            border-width: root.current == i && !Theme.dark ? Theme.border-width : 0;
+            border-color: Theme.border;
+            animate background { duration: Motion.dur-base; easing: Motion.ease-color; }
+            accessible-role: tab;
+            accessible-label: item;
+            Text {
+                text: item;
+                font-family: Theme.font;
+                font-size: Theme.text-small;
+                font-weight: root.current == i ? Theme.weight-medium : Theme.weight-regular;
+                color: !root.enabled ? Theme.text-disabled : root.current == i ? Theme.text-primary : Theme.text-secondary;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            seg-ta := TouchArea {
+                enabled: root.enabled;
+                mouse-cursor: pointer;
+                clicked => { root.current = i; root.changed(i); }
+            }
+        }
+    }
+    if fs.has-focus || root.demo-focus: Rectangle {
+        x: -3px; y: -3px; width: root.width + 6px; height: root.height + 6px;
+        border-radius: root.border-radius + 3px;
+        border-width: Theme.focus-width; border-color: Theme.focus-ring;
+    }
+}
