@@ -1,0 +1,271 @@
+import "../../assets/Tiny5-Regular.ttf";
+import "../../assets/Tiny5-Bold.ttf";
+import "../../assets/Inter-Regular.ttf";
+import "../../assets/Inter-Bold.ttf";
+
+
+component Toggle inherits Rectangle {
+    in-out property <bool> on;
+    width: 44px;
+    height: 24px;
+    border-radius: 12px;
+    background: root.on ? #d6336c : #8a8a94;
+    animate background { duration: 150ms; }
+    Rectangle {
+        x: root.on ? 22px : 2px;
+        y: 2px;
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        background: white;
+        animate x { duration: 150ms; easing: ease-in-out; }
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.on = !root.on; }
+    }
+}
+
+component SidebarItem inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked();
+    height: 36px;
+    background: root.selected ? #f8d7e4 : (ta.has-hover ? #ececf1 : transparent);
+    animate background { duration: 100ms; }
+    Rectangle { x: 0; width: 4px; background: #d6336c; visible: root.selected; }
+    Text {
+        x: 16px;
+        text: root.text;
+        font-family: "Inter";
+        font-size: 14px;
+        color: #26262c;
+        vertical-alignment: center;
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+component Segmented inherits Rectangle {
+    in-out property <int> index: 1;
+    width: 300px;
+    height: 32px;
+    background: #e6e6ec;
+    border-radius: 4px;
+    for name[i] in ["Эко", "Баланс", "Качество"] : Rectangle {
+        x: i * root.width / 3;
+        width: root.width / 3;
+        background: root.index == i ? #d6336c : (ta.has-hover ? #d8d8e0 : transparent);
+        border-radius: 4px;
+        Text {
+            text: name;
+            font-family: "Inter";
+            font-size: 13px;
+            color: root.index == i ? white : #26262c;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        ta := TouchArea { clicked => { root.index = i; } }
+    }
+}
+
+component SelRect inherits Rectangle {
+    in property <color> accent;
+    in property <string> label;
+    in property <length> bw;
+    in property <length> bh;
+    in-out property <length> rx;
+    in-out property <length> ry;
+    in-out property <length> rw;
+    in-out property <length> rh;
+    callback released();
+    width: root.bw;
+    height: root.bh;
+    Rectangle {
+        x: root.rx;
+        y: root.ry;
+        width: root.rw;
+        height: root.rh;
+        border-width: 2px;
+        border-color: root.accent;
+        background: root.accent.with-alpha(0.15);
+        body := TouchArea {
+            mouse-cursor: move;
+            moved => {
+                root.rx = max(0px, min(root.rx + (self.mouse-x - self.pressed-x), root.bw - root.rw));
+                root.ry = max(0px, min(root.ry + (self.mouse-y - self.pressed-y), root.bh - root.rh));
+            }
+            changed pressed => { if (!self.pressed) { root.released(); } }
+        }
+        Text {
+            x: 4px;
+            y: 2px;
+            text: root.label;
+            font-family: "Inter";
+            font-size: 12px;
+            font-weight: 700;
+            color: white;
+        }
+        for h in [
+            { fx: 0, fy: 0 }, { fx: 0.5, fy: 0 }, { fx: 1, fy: 0 },
+            { fx: 0, fy: 0.5 }, { fx: 1, fy: 0.5 },
+            { fx: 0, fy: 1 }, { fx: 0.5, fy: 1 }, { fx: 1, fy: 1 },
+        ] : TouchArea {
+            x: root.rw * h.fx - 7px;
+            y: root.rh * h.fy - 7px;
+            width: 14px;
+            height: 14px;
+            mouse-cursor: (h.fx == 0.5 ? MouseCursor.ns-resize : (h.fy == 0.5 ? MouseCursor.ew-resize : ((h.fx == h.fy) ? MouseCursor.nwse-resize : MouseCursor.nesw-resize)));
+            Rectangle { x: 3px; y: 3px; width: 8px; height: 8px; background: white; border-width: 2px; border-color: root.accent; }
+            moved => {
+                let dx = self.mouse-x - self.pressed-x;
+                let dy = self.mouse-y - self.pressed-y;
+                if (h.fx == 0) {
+                    let nx = max(0px, min(root.rx + dx, root.rx + root.rw - 30px));
+                    root.rw = root.rw + (root.rx - nx);
+                    root.rx = nx;
+                } else if (h.fx == 1) {
+                    root.rw = max(30px, min(root.rw + dx, root.bw - root.rx));
+                }
+                if (h.fy == 0) {
+                    let ny = max(0px, min(root.ry + dy, root.ry + root.rh - 30px));
+                    root.rh = root.rh + (root.ry - ny);
+                    root.ry = ny;
+                } else if (h.fy == 1) {
+                    root.rh = max(30px, min(root.rh + dy, root.bh - root.ry));
+                }
+            }
+            changed pressed => { if (!self.pressed) { root.released(); } }
+        }
+    }
+}
+
+component Edge inherits TouchArea {
+    in property <int> dir;
+    callback resize(int);
+    pointer-event(e) => {
+        if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { root.resize(root.dir); }
+    }
+}
+
+export component App inherits Window {
+    no-frame: true;
+    width: 1100px;
+    height: 720px;
+    title: "Together S-02a Slint";
+    background: #fafafc;
+
+    callback drag-window();
+    callback resize-window(int);
+    callback minimize();
+    callback close-window();
+    callback log(string);
+
+    in-out property <int> page: 0;
+    in-out property <bool> overlay-on: false;
+
+    // content
+    Text {
+        x: 252px; y: 52px;
+        text: "Главная";
+        font-family: "Tiny5";
+        font-weight: 700;
+        font-size: 32px;
+        color: #26262c;
+    }
+    Text {
+        x: 252px; y: 96px;
+        text: "Выберите области окна звонка и включите плавающие карточки.";
+        font-family: "Inter";
+        font-size: 14px;
+        color: #5a5a66;
+    }
+    for name[i] in ["Закрепить поверх окон", "Скрывать при сворачивании", "Звук уведомлений"] : Rectangle {
+        x: 252px; y: 132px + i * 34px; width: 400px; height: 30px;
+        Text { text: name; font-family: "Inter"; font-size: 14px; color: #26262c; horizontal-alignment: left; vertical-alignment: center; }
+        Toggle { x: 320px; y: 3px; on: i != 2; }
+    }
+    Segmented { x: 252px; y: 244px; }
+
+    // region editor, absolute position (252, 296) size 480x270
+    Rectangle {
+        x: 252px; y: 296px; width: 480px; height: 270px;
+        clip: true;
+        Image { source: @image-url("../../assets/placeholder.png"); width: 480px; height: 270px; image-rendering: pixelated; }
+        SelRect {
+            accent: #ff4d94; label: "Аня"; bw: 480px; bh: 270px;
+            rx: 60px; ry: 50px; rw: 150px; rh: 170px;
+            released => { root.log("Аня " + self.rx / 1px + "," + self.ry / 1px + " " + self.rw / 1px + "x" + self.rh / 1px); }
+        }
+        SelRect {
+            accent: #3aa6ff; label: "Я"; bw: 480px; bh: 270px;
+            rx: 290px; ry: 50px; rw: 150px; rh: 170px;
+            released => { root.log("Я " + self.rx / 1px + "," + self.ry / 1px + " " + self.rw / 1px + "x" + self.rh / 1px); }
+        }
+    }
+
+    // primary button with 9-slice panel border
+    Rectangle {
+        x: 252px; y: 588px; width: 240px; height: 56px;
+        Image {
+            width: 100%; height: 100%;
+            source: @image-url("../../assets/panel9.png", nine-slice(6));
+            image-rendering: pixelated;
+        }
+        Text {
+            text: root.overlay-on ? "Выключить оверлей" : "Включить оверлей";
+            font-family: "Tiny5"; font-size: 24px; color: #7a0c3a;
+            horizontal-alignment: center; vertical-alignment: center;
+        }
+        TouchArea { mouse-cursor: pointer; clicked => { root.overlay-on = !root.overlay-on; } }
+    }
+
+    // sidebar
+    Rectangle {
+        x: 0; y: 32px; width: 220px; height: root.height - 32px;
+        background: #f1f1f5;
+        for name[i] in ["Главная", "Источники", "Оверлей", "Оформление", "Раскладки", "Настройки"] : SidebarItem {
+            y: 12px + i * 38px;
+            width: 220px;
+            text: name;
+            selected: root.page == i;
+            clicked => { root.page = i; }
+        }
+        Text {
+            x: 16px; y: parent.height - 32px;
+            text: root.overlay-on ? "Оверлей включён" : "Оверлей выключен";
+            font-family: "Inter"; font-size: 13px; color: #5a5a66;
+        }
+    }
+
+    // title bar
+    Rectangle {
+        x: 0; y: 0; width: root.width; height: 32px;
+        background: #ffe3ef;
+        TouchArea {
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { root.drag-window(); }
+            }
+        }
+        Text { x: 12px; text: "Together"; font-family: "Tiny5"; font-size: 16px; color: #7a0c3a; vertical-alignment: center; }
+        Rectangle {
+            x: root.width - 92px; width: 46px; background: min-ta.has-hover ? #f7bfd5 : transparent;
+            Text { text: "—"; horizontal-alignment: center; vertical-alignment: center; font-family: "Inter"; font-size: 14px; color: #26262c; }
+            min-ta := TouchArea { clicked => { root.minimize(); } }
+        }
+        Rectangle {
+            x: root.width - 46px; width: 46px; background: close-ta.has-hover ? #e5484d : transparent;
+            Text { text: "×"; horizontal-alignment: center; vertical-alignment: center; font-family: "Inter"; font-size: 18px; color: close-ta.has-hover ? white : #26262c; }
+            close-ta := TouchArea { clicked => { root.close-window(); } }
+        }
+    }
+
+    // resize edges (0=N 1=S 2=E 3=W 4=NE 5=NW 6=SE 7=SW)
+    Edge { dir: 0; x: 8px; y: 0; width: root.width - 16px; height: 4px; mouse-cursor: ns-resize; resize(d) => { root.resize-window(d); } }
+    Edge { dir: 1; x: 8px; y: root.height - 5px; width: root.width - 16px; height: 5px; mouse-cursor: ns-resize; resize(d) => { root.resize-window(d); } }
+    Edge { dir: 2; x: root.width - 5px; y: 8px; width: 5px; height: root.height - 16px; mouse-cursor: ew-resize; resize(d) => { root.resize-window(d); } }
+    Edge { dir: 3; x: 0; y: 8px; width: 5px; height: root.height - 16px; mouse-cursor: ew-resize; resize(d) => { root.resize-window(d); } }
+    Edge { dir: 4; x: root.width - 8px; y: 0; width: 8px; height: 8px; mouse-cursor: nesw-resize; resize(d) => { root.resize-window(d); } }
+    Edge { dir: 5; x: 0; y: 0; width: 8px; height: 8px; mouse-cursor: nwse-resize; resize(d) => { root.resize-window(d); } }
+    Edge { dir: 6; x: root.width - 8px; y: root.height - 8px; width: 8px; height: 8px; mouse-cursor: nwse-resize; resize(d) => { root.resize-window(d); } }
+    Edge { dir: 7; x: 0; y: root.height - 8px; width: 8px; height: 8px; mouse-cursor: nesw-resize; resize(d) => { root.resize-window(d); } }
+}

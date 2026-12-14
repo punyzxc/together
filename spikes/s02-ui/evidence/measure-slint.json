@@ -1,0 +1,51 @@
+﻿{
+    "Name":  "slint",
+    "Exe":  "C:\\Users\\Дамекер\\Desktop\\Together\\spikes\\s02-ui\\slint-home\\target\\release\\slint-home.exe",
+    "ExeBytes":  14396928,
+    "Cores":  12,
+    "FirstFrameMsRuns":  [
+                             245,
+                             208,
+                             298,
+                             204,
+                             209
+                         ],
+    "WindowVisibleMsRuns":  [
+                                178,
+                                172,
+                                204,
+                                158,
+                                161
+                            ],
+    "FirstFrameMsMedian":  209,
+    "WindowVisibleMsMedian":  172,
+    "Mem_Idle10s":  {
+                        "WS_MB":  22.4,
+                        "PB_MB":  6.7
+                    },
+    "Cpu_VisibleIdle":  {
+                            "CpuMs":  46.9,
+                            "PctOfOneCore":  0.156
+                        },
+    "Cpu_MinimizedIdle":  {
+                              "CpuMs":  0,
+                              "PctOfOneCore":  0
+                          },
+    "InteractionWindowHit":  false,
+    "WindowRect":  "156,156 1100x720",
+    "Cpu_InteractionMsTotal":  234.4,
+    "Mem_AfterInteraction10s":  {
+                                    "WS_MB":  22.6,
+                                    "PB_MB":  6.5
+                                },
+    "Cpu_IdleAfterInteraction":  {
+                                     "CpuMs":  0,
+                                     "PctOfOneCore":  0
+                                 },
+    "Threads":  3,
+    "Handles":  198,
+    "RectLogLines":  [
+                         "[slint] +103105.4ms unix_ms=1797105414341 rect Я 290,50 150x170",
+                         "[slint] +105710.4ms unix_ms=1797105416946 rect Я 290,50 113x161"
+                     ]
+}

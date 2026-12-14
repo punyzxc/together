@@ -1,0 +1,3 @@
+[egui] +0.0ms unix_ms=1797104786690 main start
+[egui] +356.3ms unix_ms=1797104787046 HWND=0x1A108A
+[egui] +382.4ms unix_ms=1797104787072 first frame update() finished (before swap)

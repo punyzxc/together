@@ -1,0 +1,20 @@
+[package]
+name = "egui-home"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+eframe = { version = "=0.38.0", default-features = false, features = ["glow"] }
+png = "0.17"
+raw-window-handle = "0.6"
+
+[profile.release-small]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[workspace]

@@ -1,0 +1,4 @@
+[slint] +0.0ms unix_ms=1797104782803 main start
+[slint] +28.1ms unix_ms=1797104782831 show() returned
+[slint] +159.9ms unix_ms=1797104782963 first RedrawRequested (frame about to be rendered)
+[slint] +176.3ms unix_ms=1797104782980 HWND=0xD1184

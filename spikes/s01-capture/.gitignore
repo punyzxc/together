@@ -1,0 +1,6 @@
+target/
+scratch/
+*.exe
+*.log
+*.pdb
+evidence/*.png

@@ -1,0 +1,50 @@
+﻿{
+    "Name":  "egui",
+    "Exe":  "C:\\Users\\Дамекер\\Desktop\\Together\\spikes\\s02-ui\\egui-home\\target\\release\\egui-home.exe",
+    "ExeBytes":  7088128,
+    "Cores":  12,
+    "FirstFrameMsRuns":  [
+                             432,
+                             414,
+                             447,
+                             398,
+                             420
+                         ],
+    "WindowVisibleMsRuns":  [
+                                454,
+                                438,
+                                470,
+                                426,
+                                453
+                            ],
+    "FirstFrameMsMedian":  420,
+    "WindowVisibleMsMedian":  453,
+    "Mem_Idle10s":  {
+                        "WS_MB":  67.6,
+                        "PB_MB":  84.1
+                    },
+    "Cpu_VisibleIdle":  {
+                            "CpuMs":  15.6,
+                            "PctOfOneCore":  0.052
+                        },
+    "Cpu_MinimizedIdle":  {
+                              "CpuMs":  296.9,
+                              "PctOfOneCore":  0.99
+                          },
+    "InteractionWindowHit":  false,
+    "WindowRect":  "-32000,-32000 160x28",
+    "Cpu_InteractionMsTotal":  0,
+    "Mem_AfterInteraction10s":  {
+                                    "WS_MB":  76.6,
+                                    "PB_MB":  93.5
+                                },
+    "Cpu_IdleAfterInteraction":  {
+                                     "CpuMs":  0,
+                                     "PctOfOneCore":  0
+                                 },
+    "Threads":  7,
+    "Handles":  350,
+    "RectLogLines":  [
+
+                     ]
+}

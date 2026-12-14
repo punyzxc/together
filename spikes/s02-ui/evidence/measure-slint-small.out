@@ -1,0 +1,10 @@
+Get-Item : Не удается найти путь 
+"C:\Users\Дамекер\Desktop\Together\spikes\s02-ui\slint-home\target\release-small\slint-home.exe", так как он не 
+существует.
+C:\Users\Дамекер\Desktop\Together\spikes\s02-ui\measure.ps1:66 знак:58
++ ... rdered]@{ Name = $Name; Exe = $Exe; ExeBytes = (Get-Item $Exe).Length ...
++                                                     ~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (C:\Users\Дамеке...\slint-home.exe:String) [Get-Item], ItemNotFoundExcep 
+   tion
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetItemCommand
+ 

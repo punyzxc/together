@@ -1,0 +1,207 @@
+=== scenarios mode=wgc source=testsrc
+child ready=true pid=18152
+RES mode=wgc src=testsrc scen=a_normal arrived/s=52.8 presented/s=30.6/30.6 visual_changes/s=29.5/25.4 child_ws_mb=55.3 child_cpu_all%=0.38 src_iconic_at_end=false 
+SHOT C:\Users\Дамекер\Desktop\Together\spikes\s01-capture\evidence\wgc-testsrc-a-normal.png
+RES mode=wgc src=testsrc scen=b_occluded arrived/s=52.0 presented/s=30.7/30.7 visual_changes/s=0.0/0.0 child_ws_mb=55.6 child_cpu_all%=0.29 src_iconic_at_end=false (source fully covered by own opaque window)
+SHOT C:\Users\Дамекер\Desktop\Together\spikes\s01-capture\evidence\wgc-testsrc-b-occluded.png
+RES mode=wgc src=testsrc scen=c_offscreen arrived/s=45.3 presented/s=30.5/30.5 visual_changes/s=0.0/0.0 child_ws_mb=55.9 child_cpu_all%=0.38 src_iconic_at_end=false (window moved to x=1620, only ~300px on a 1920 screen)
+RES mode=wgc src=testsrc scen=d1_minimized arrived/s=0.0 presented/s=0.0/0.0 visual_changes/s=0.0/0.0 child_ws_mb=56.1 child_cpu_all%=0.26 src_iconic_at_end=true (SW_MINIMIZE)
+SHOT C:\Users\Дамекер\Desktop\Together\spikes\s01-capture\evidence\wgc-testsrc-d-minimized.png
+RES mode=wgc src=testsrc scen=d2_restored arrived/s=52.0 presented/s=30.5/30.5 visual_changes/s=0.0/0.0 child_ws_mb=56.4 child_cpu_all%=0.28 src_iconic_at_end=false (SW_RESTORE)
+RES mode=wgc src=testsrc scen=e_resized arrived/s=47.3 presented/s=29.3/29.3 visual_changes/s=59.4/0.0 child_ws_mb=56.9 child_cpu_all%=0.53 src_iconic_at_end=false (816x489 -> 1000x580)
+  shot guard attempt 0: 2 probe(s) not backdrop colour, e.g. (2, 617)
+  shot guard attempt 1: 2 probe(s) not backdrop colour, e.g. (2, 617)
+  shot guard attempt 2: 2 probe(s) not backdrop colour, e.g. (2, 617)
+  shot guard attempt 3: 2 probe(s) not backdrop colour, e.g. (2, 617)
+SHOT wgc-testsrc-e-resized SKIPPED: backdrop not intact (foreign pixels could be in the crop)
+RES mode=wgc src=testsrc scen=f_closed source_window_alive_after_close=false
+RES mode=wgc src=testsrc scen=f_closed first_signal=Some((0.0158175, "EVENT GraphicsCaptureItem.Closed fired"))
+SHOT C:\Users\Дамекер\Desktop\Together\spikes\s01-capture\evidence\wgc-testsrc-f-closed.png
+=== scenarios mode=wgc source=edge
+child ready=true pid=18276
+NOTE source minimized externally before a: restoring
+RES mode=wgc src=edge scen=a_normal arrived/s=41.3 presented/s=28.8/28.8 visual_changes/s=24.9/0.0 child_ws_mb=55.3 child_cpu_all%=0.59 src_iconic_at_end=false 
+  shot guard attempt 0: 1 probe(s) not backdrop colour, e.g. (2, 310)
+  shot guard attempt 1: 1 probe(s) not backdrop colour, e.g. (2, 310)
+  shot guard attempt 2: 1 probe(s) not backdrop colour, e.g. (2, 310)
+  shot guard attempt 3: 1 probe(s) not backdrop colour, e.g. (2, 310)
+SHOT wgc-edge-a-normal SKIPPED: backdrop not intact (foreign pixels could be in the crop)
+RES mode=wgc src=edge scen=b_occluded arrived/s=39.3 presented/s=25.7/25.7 visual_changes/s=28.0/0.0 child_ws_mb=55.8 child_cpu_all%=0.30 src_iconic_at_end=false (source fully covered by own opaque window)
+  shot guard attempt 0: 1 probe(s) not backdrop colour, e.g. (2, 310)
+  shot guard attempt 1: 1 probe(s) not backdrop colour, e.g. (2, 310)
+  shot guard attempt 2: 1 probe(s) not backdrop colour, e.g. (2, 310)
+  shot guard attempt 3: 1 probe(s) not backdrop colour, e.g. (2, 310)
+SHOT wgc-edge-b-occluded SKIPPED: backdrop not intact (foreign pixels could be in the crop)
+RES mode=wgc src=edge scen=c_offscreen arrived/s=40.7 presented/s=27.8/27.8 visual_changes/s=29.4/0.0 child_ws_mb=56.0 child_cpu_all%=0.15 src_iconic_at_end=false (window moved to x=1620, only ~300px on a 1920 screen)
+RES mode=wgc src=edge scen=d1_minimized arrived/s=0.0 presented/s=0.0/0.0 visual_changes/s=0.0/0.0 child_ws_mb=56.2 child_cpu_all%=0.04 src_iconic_at_end=true (SW_MINIMIZE)
+SHOT C:\Users\Дамекер\Desktop\Together\spikes\s01-capture\evidence\wgc-edge-d-minimized.png
+RES mode=wgc src=edge scen=d2_restored arrived/s=52.8 presented/s=30.5/30.5 visual_changes/s=29.9/0.0 child_ws_mb=56.3 child_cpu_all%=0.36 src_iconic_at_end=false (SW_RESTORE)
+RES mode=wgc src=edge scen=e_resized arrived/s=43.8 presented/s=30.7/30.7 visual_changes/s=59.1/0.0 child_ws_mb=56.8 child_cpu_all%=0.74 src_iconic_at_end=false (816x489 -> 1000x580)
+  shot guard attempt 0: 3 probe(s) not backdrop colour, e.g. (2, 617)
+  shot guard attempt 1: 3 probe(s) not backdrop colour, e.g. (2, 617)
+  shot guard attempt 2: 3 probe(s) not backdrop colour, e.g. (2, 617)
+  shot guard attempt 3: 3 probe(s) not backdrop colour, e.g. (2, 617)
+SHOT wgc-edge-e-resized SKIPPED: backdrop not intact (foreign pixels could be in the crop)
+RES mode=wgc src=edge scen=f_closed source_window_alive_after_close=false
+RES mode=wgc src=edge scen=f_closed first_signal=Some((0.0459137, "EVENT GraphicsCaptureItem.Closed fired"))
+SHOT C:\Users\Дамекер\Desktop\Together\spikes\s01-capture\evidence\wgc-edge-f-closed.png
+=== scenarios mode=dwm source=testsrc
+child ready=true pid=6200
+RES mode=dwm src=testsrc scen=a_normal arrived/s=0.0 presented/s= visual_changes/s=51.2/47.4 child_ws_mb=9.2 child_cpu_all%=0.00 src_iconic_at_end=false 
+SHOT C:\Users\Дамекер\Desktop\Together\spikes\s01-capture\evidence\dwm-testsrc-a-normal.png
+RES mode=dwm src=testsrc scen=b_occluded arrived/s=0.0 presented/s= visual_changes/s=40.6/43.0 child_ws_mb=9.2 child_cpu_all%=0.00 src_iconic_at_end=false (source fully covered by own opaque window)
+SHOT C:\Users\Дамекер\Desktop\Together\spikes\s01-capture\evidence\dwm-testsrc-b-occluded.png
+RES mode=dwm src=testsrc scen=c_offscreen arrived/s=0.0 presented/s= visual_changes/s=41.3/44.5 child_ws_mb=9.2 child_cpu_all%=0.04 src_iconic_at_end=false (window moved to x=1620, only ~300px on a 1920 screen)
+RES mode=dwm src=testsrc scen=d1_minimized arrived/s=0.0 presented/s= visual_changes/s=0.0/0.0 child_ws_mb=9.2 child_cpu_all%=0.04 src_iconic_at_end=true (SW_MINIMIZE)
+SHOT C:\Users\Дамекер\Desktop\Together\spikes\s01-capture\evidence\dwm-testsrc-d-minimized.png
+RES mode=dwm src=testsrc scen=d2_restored arrived/s=0.0 presented/s= visual_changes/s=47.2/49.5 child_ws_mb=9.2 child_cpu_all%=0.00 src_iconic_at_end=false (SW_RESTORE)
+RES mode=dwm src=testsrc scen=e_resized arrived/s=0.0 presented/s= visual_changes/s=48.4/45.9 child_ws_mb=9.2 child_cpu_all%=0.00 src_iconic_at_end=false (816x489 -> 1000x580)
+  shot guard attempt 0: 2 probe(s) not backdrop colour, e.g. (2, 617)
+  shot guard attempt 1: 2 probe(s) not backdrop colour, e.g. (2, 617)
+  shot guard attempt 2: 2 probe(s) not backdrop colour, e.g. (2, 617)
+  shot guard attempt 3: 2 probe(s) not backdrop colour, e.g. (2, 617)
+SHOT dwm-testsrc-e-resized SKIPPED: backdrop not intact (foreign pixels could be in the crop)
+RES mode=dwm src=testsrc scen=f_closed source_window_alive_after_close=false
+RES mode=dwm src=testsrc scen=f_closed first_signal=Some((0.8993105, "STAT t=75 srcsize=ERR Параметр задан неверно. (0x80070057) update=Err(Error { code: HRESULT(0x80070057), message: \"Параметр задан неверно.\" }) src_alive=false ws=9.2 priv=1.6 peakws=9.2 peakpriv=1.7 cpu_all=0.00 cpu_core=0.00"))
+RES mode=dwm src=testsrc scen=f_closed last_stat=Some("STAT t=78 srcsize=ERR Параметр задан неверно. (0x80070057) update=Err(Error { code: HRESULT(0x80070057), message: \"Параметр задан неверно.\" }) src_alive=false ws=9.3 priv=1.6 peakws=9.3 peakpriv=1.7 cpu_all=0.00 cpu_core=0.00")
+SHOT C:\Users\Дамекер\Desktop\Together\spikes\s01-capture\evidence\dwm-testsrc-f-closed.png
+=== scenarios mode=dwm source=edge
+child ready=true pid=28568
+RES mode=dwm src=edge scen=a_normal arrived/s=0.0 presented/s= visual_changes/s=46.2/47.9 child_ws_mb=9.2 child_cpu_all%=0.02 src_iconic_at_end=false 
+  shot guard attempt 0: 1 probe(s) not backdrop colour, e.g. (2, 310)
+  shot guard attempt 1: 1 probe(s) not backdrop colour, e.g. (2, 310)
+  shot guard attempt 2: 1 probe(s) not backdrop colour, e.g. (2, 310)
+  shot guard attempt 3: 1 probe(s) not backdrop colour, e.g. (2, 310)
+SHOT dwm-edge-a-normal SKIPPED: backdrop not intact (foreign pixels could be in the crop)
+RES mode=dwm src=edge scen=b_occluded arrived/s=0.0 presented/s= visual_changes/s=54.3/62.6 child_ws_mb=9.2 child_cpu_all%=0.02 src_iconic_at_end=false (source fully covered by own opaque window)
+  shot guard attempt 0: 1 probe(s) not backdrop colour, e.g. (2, 310)
+  shot guard attempt 1: 1 probe(s) not backdrop colour, e.g. (2, 310)
+  shot guard attempt 2: 1 probe(s) not backdrop colour, e.g. (2, 310)
+  shot guard attempt 3: 1 probe(s) not backdrop colour, e.g. (2, 310)
+SHOT dwm-edge-b-occluded SKIPPED: backdrop not intact (foreign pixels could be in the crop)
+RES mode=dwm src=edge scen=c_offscreen arrived/s=0.0 presented/s= visual_changes/s=52.3/55.5 child_ws_mb=9.1 child_cpu_all%=0.00 src_iconic_at_end=false (window moved to x=1620, only ~300px on a 1920 screen)
+RES mode=dwm src=edge scen=d1_minimized arrived/s=0.0 presented/s= visual_changes/s=0.0/0.0 child_ws_mb=9.1 child_cpu_all%=0.00 src_iconic_at_end=true (SW_MINIMIZE)
+SHOT C:\Users\Дамекер\Desktop\Together\spikes\s01-capture\evidence\dwm-edge-d-minimized.png
+RES mode=dwm src=edge scen=d2_restored arrived/s=0.0 presented/s= visual_changes/s=48.5/52.0 child_ws_mb=9.1 child_cpu_all%=0.00 src_iconic_at_end=false (SW_RESTORE)
+RES mode=dwm src=edge scen=e_resized arrived/s=0.0 presented/s= visual_changes/s=51.9/51.4 child_ws_mb=9.1 child_cpu_all%=0.00 src_iconic_at_end=false (816x489 -> 1000x580)
+  shot guard attempt 0: 3 probe(s) not backdrop colour, e.g. (2, 617)
+  shot guard attempt 1: 3 probe(s) not backdrop colour, e.g. (2, 617)
+  shot guard attempt 2: 3 probe(s) not backdrop colour, e.g. (2, 617)
+  shot guard attempt 3: 3 probe(s) not backdrop colour, e.g. (2, 617)
+SHOT dwm-edge-e-resized SKIPPED: backdrop not intact (foreign pixels could be in the crop)
+RES mode=dwm src=edge scen=f_closed source_window_alive_after_close=false
+RES mode=dwm src=edge scen=f_closed first_signal=Some((0.2340513, "STAT t=81 srcsize=ERR Параметр задан неверно. (0x80070057) update=Err(Error { code: HRESULT(0x80070057), message: \"Параметр задан неверно.\" }) src_alive=false ws=9.1 priv=1.6 peakws=9.2 peakpriv=1.7 cpu_all=0.00 cpu_core=0.00"))
+RES mode=dwm src=edge scen=f_closed last_stat=Some("STAT t=86 srcsize=ERR Параметр задан неверно. (0x80070057) update=Err(Error { code: HRESULT(0x80070057), message: \"Параметр задан неверно.\" }) src_alive=false ws=9.2 priv=1.6 peakws=9.2 peakpriv=1.7 cpu_all=0.00 cpu_core=0.00")
+SHOT C:\Users\Дамекер\Desktop\Together\spikes\s01-capture\evidence\dwm-edge-f-closed.png
+=== click-through mode=wgc ct-mode=layered ct-start=false
+hotkey registered: true
+CT mode=wgc ct-mode=layered start=false | 1 normal, centre: WindowFromPoint=S01Card(pid 9464), click reached target window: false
+CT mode=wgc ct-mode=layered start=false | 1b normal, transparent corner of rounded card: WindowFromPoint=S01Card(pid 9464), click reached target window: false
+CT mode=wgc ct-mode=layered start=false | hotkey #1 -> child says: Some("CLICKTHROUGH ON (layered=true)")
+CT mode=wgc ct-mode=layered start=false | 2 click-through ON, centre: WindowFromPoint=S01Test(pid 17764), click reached target window: true
+CT mode=wgc ct-mode=layered start=false | 2b card still animates while click-through (visual changes/s): 59.8 (source iconic: false)
+CT mode=wgc ct-mode=layered start=false | hotkey #2 -> child says: Some("CLICKTHROUGH OFF (layered=true)")
+CT mode=wgc ct-mode=layered start=false | 3 click-through OFF again (control restored?), centre: WindowFromPoint=S01Card(pid 9464), click reached target window: false
+CT mode=wgc ct-mode=layered start=false | 3b card animates after restore (visual changes/s): 48.4 (source iconic: false)
+=== click-through mode=wgc ct-mode=transparent ct-start=false
+hotkey registered: true
+CT mode=wgc ct-mode=transparent start=false | 1 normal, centre: WindowFromPoint=S01Card(pid 8332), click reached target window: false
+CT mode=wgc ct-mode=transparent start=false | 1b normal, transparent corner of rounded card: WindowFromPoint=S01Card(pid 8332), click reached target window: false
+CT mode=wgc ct-mode=transparent start=false | hotkey #1 -> child says: Some("CLICKTHROUGH ON (layered=false)")
+CT mode=wgc ct-mode=transparent start=false | 2 click-through ON, centre: WindowFromPoint=S01Card(pid 8332), click reached target window: false
+CT mode=wgc ct-mode=transparent start=false | 2b card still animates while click-through (visual changes/s): 53.8 (source iconic: false)
+CT mode=wgc ct-mode=transparent start=false | hotkey #2 -> child says: Some("CLICKTHROUGH OFF (layered=false)")
+CT mode=wgc ct-mode=transparent start=false | 3 click-through OFF again (control restored?), centre: WindowFromPoint=S01Card(pid 8332), click reached target window: false
+CT mode=wgc ct-mode=transparent start=false | 3b card animates after restore (visual changes/s): 52.4 (source iconic: false)
+=== click-through mode=wgc ct-mode=layered ct-start=true
+hotkey registered: true
+CT mode=wgc ct-mode=layered start=true | start state -> child says: Some("CLICKTHROUGH ON (layered=true)")
+CT mode=wgc ct-mode=layered start=true | 2 click-through ON, centre: WindowFromPoint=S01Test(pid 26976), click reached target window: true
+CT mode=wgc ct-mode=layered start=true | 2b card still animates while click-through (visual changes/s): 59.5 (source iconic: false)
+CT mode=wgc ct-mode=layered start=true | hotkey #2 -> child says: Some("CLICKTHROUGH OFF (layered=true)")
+CT mode=wgc ct-mode=layered start=true | 3 click-through OFF again (control restored?), centre: WindowFromPoint=S01Card(pid 11444), click reached target window: false
+CT mode=wgc ct-mode=layered start=true | 3b card animates after restore (visual changes/s): 53.4 (source iconic: false)
+=== click-through mode=dwm ct-mode=layered ct-start=false
+hotkey registered: true
+CT mode=dwm ct-mode=layered start=false | 1 normal, centre: WindowFromPoint=S01Dwm(pid 20828), click reached target window: false
+CT mode=dwm ct-mode=layered start=false | 1b normal, transparent corner of rounded card: WindowFromPoint=S01Test(pid 13176), click reached target window: false
+CT mode=dwm ct-mode=layered start=false | hotkey #1 -> child says: Some("CLICKTHROUGH ON (layered=true)")
+CT mode=dwm ct-mode=layered start=false | 2 click-through ON, centre: WindowFromPoint=S01Test(pid 28568), click reached target window: false
+CT mode=dwm ct-mode=layered start=false | 2b card still animates while click-through (visual changes/s): 0.0 (source iconic: false)
+CT mode=dwm ct-mode=layered start=false | hotkey #2 -> child says: Some("CLICKTHROUGH OFF (layered=true)")
+CT mode=dwm ct-mode=layered start=false | 3 click-through OFF again (control restored?), centre: WindowFromPoint=S01Dwm(pid 20828), click reached target window: false
+CT mode=dwm ct-mode=layered start=false | 3b card animates after restore (visual changes/s): 59.5 (source iconic: false)
+=== click-through mode=dwm ct-mode=transparent ct-start=false
+hotkey registered: true
+CT mode=dwm ct-mode=transparent start=false | 1 normal, centre: WindowFromPoint=S01Dwm(pid 9684), click reached target window: false
+CT mode=dwm ct-mode=transparent start=false | 1b normal, transparent corner of rounded card: WindowFromPoint=S01Test(pid 14148), click reached target window: false
+CT mode=dwm ct-mode=transparent start=false | hotkey #1 -> child says: Some("CLICKTHROUGH ON (layered=false)")
+CT mode=dwm ct-mode=transparent start=false | 2 click-through ON, centre: WindowFromPoint=S01Dwm(pid 9684), click reached target window: false
+CT mode=dwm ct-mode=transparent start=false | 2b card still animates while click-through (visual changes/s): 59.5 (source iconic: false)
+CT mode=dwm ct-mode=transparent start=false | hotkey #2 -> child says: Some("CLICKTHROUGH OFF (layered=false)")
+CT mode=dwm ct-mode=transparent start=false | 3 click-through OFF again (control restored?), centre: WindowFromPoint=S01Dwm(pid 9684), click reached target window: false
+CT mode=dwm ct-mode=transparent start=false | 3b card animates after restore (visual changes/s): 59.4 (source iconic: false)
+=== click-through mode=dwm ct-mode=layered ct-start=true
+hotkey registered: true
+CT mode=dwm ct-mode=layered start=true | start state -> child says: None
+CT mode=dwm ct-mode=layered start=true | 2 click-through ON, centre: WindowFromPoint=S01Dwm(pid 11176), click reached target window: false
+CT mode=dwm ct-mode=layered start=true | 2b card still animates while click-through (visual changes/s): 60.0 (source iconic: false)
+CT mode=dwm ct-mode=layered start=true | hotkey #2 -> child says: Some("CLICKTHROUGH ON (layered=true)")
+CT mode=dwm ct-mode=layered start=true | 3 click-through OFF again (control restored?), centre: WindowFromPoint=S01Test(pid 6796), click reached target window: true
+CT mode=dwm ct-mode=layered start=true | 3b card animates after restore (visual changes/s): 59.7 (source iconic: false)
+=== capture border evidence (wgc on testsrc)
+  shot guard attempt 0: 3 probe(s) not backdrop colour, e.g. (650, 2)
+  shot guard attempt 1: 3 probe(s) not backdrop colour, e.g. (650, 2)
+  shot guard attempt 2: 3 probe(s) not backdrop colour, e.g. (650, 2)
+  shot guard attempt 3: 3 probe(s) not backdrop colour, e.g. (650, 2)
+SHOT wgc-testsrc-border-requested-default SKIPPED: backdrop not intact (foreign pixels could be in the crop)
+  [border-requested-default] BORDER not requested (--no-borderless)
+  shot guard attempt 0: 3 probe(s) not backdrop colour, e.g. (650, 2)
+  shot guard attempt 1: 3 probe(s) not backdrop colour, e.g. (650, 2)
+  shot guard attempt 2: 3 probe(s) not backdrop colour, e.g. (650, 2)
+  shot guard attempt 3: 3 probe(s) not backdrop colour, e.g. (650, 2)
+SHOT wgc-testsrc-border-borderless-attempt SKIPPED: backdrop not intact (foreign pixels could be in the crop)
+  [border-borderless-attempt] BORDER RequestAccessAsync(Borderless) -> status 4
+  [border-borderless-attempt] BORDER SetIsBorderRequired(false) -> OK, IsBorderRequired now Ok(false)
+=== 60s resource run mode=wgc source=testsrc, 2 cards @30 fps
+LONG mode=wgc src=testsrc secs=60 samples=59 cpu_core_avg%=6.25 cpu_all_avg%=0.52 peak_ws_mb=53.0 peak_private_mb=57.4 arrived/s=32.7 presented/s=[20.28813559322034, 20.28813559322034] src_iconic_at_end=true
+  GPU dwm.exe engtype=3d avg=2.77 max=5.76 samples=30  (wgc/dwm child = pid14468, source = pid692)
+  GPU dwm.exe engtype=copy avg=0.02 max=0.04 samples=30  (wgc/dwm child = pid14468, source = pid692)
+  GPU dwm.exe engtype=legacyoverlay avg=0 max=0 samples=30  (wgc/dwm child = pid14468, source = pid692)
+  GPU dwm.exe engtype=ofa_0 avg=0 max=0 samples=30  (wgc/dwm child = pid14468, source = pid692)
+  GPU dwm.exe engtype=security avg=0 max=0 samples=30  (wgc/dwm child = pid14468, source = pid692)
+  GPU dwm.exe engtype=security_1 avg=0 max=0 samples=30  (wgc/dwm child = pid14468, source = pid692)
+  GPU dwm.exe engtype=videodecode avg=0 max=0 samples=30  (wgc/dwm child = pid14468, source = pid692)
+  GPU dwm.exe engtype=videoencode avg=0 max=0 samples=30  (wgc/dwm child = pid14468, source = pid692)
+  GPU dwm.exe engtype=vr avg=0 max=0 samples=30  (wgc/dwm child = pid14468, source = pid692)
+  GPU done pids=14468692,10072  (wgc/dwm child = pid14468, source = pid692)
+=== 60s resource run mode=wgc source=edge, 2 cards @30 fps
+LONG mode=wgc src=edge secs=60 samples=59 cpu_core_avg%=4.40 cpu_all_avg%=0.37 peak_ws_mb=53.7 peak_private_mb=58.5 arrived/s=48.9 presented/s=[30.220338983050848, 30.220338983050848] src_iconic_at_end=false
+=== 60s resource run mode=dwm source=testsrc, 2 cards @30 fps
+NOTE source minimized externally before h: restoring
+LONG mode=dwm src=testsrc secs=60 samples=58 cpu_core_avg%=0.10 cpu_all_avg%=0.01 peak_ws_mb=9.2 peak_private_mb=1.6 arrived/s=0.0 presented/s=[] src_iconic_at_end=false
+  GPU dwm.exe engtype=3d avg=2.5 max=8.65 samples=30  (wgc/dwm child = pid6644, source = pid18440)
+  GPU dwm.exe engtype=copy avg=0.03 max=0.04 samples=30  (wgc/dwm child = pid6644, source = pid18440)
+  GPU dwm.exe engtype=legacyoverlay avg=0 max=0 samples=30  (wgc/dwm child = pid6644, source = pid18440)
+  GPU dwm.exe engtype=ofa_0 avg=0 max=0 samples=30  (wgc/dwm child = pid6644, source = pid18440)
+  GPU dwm.exe engtype=security avg=0 max=0 samples=30  (wgc/dwm child = pid6644, source = pid18440)
+  GPU dwm.exe engtype=security_1 avg=0 max=0 samples=30  (wgc/dwm child = pid6644, source = pid18440)
+  GPU dwm.exe engtype=videodecode avg=0 max=0 samples=30  (wgc/dwm child = pid6644, source = pid18440)
+  GPU dwm.exe engtype=videoencode avg=0 max=0 samples=30  (wgc/dwm child = pid6644, source = pid18440)
+  GPU dwm.exe engtype=vr avg=0 max=0 samples=30  (wgc/dwm child = pid6644, source = pid18440)
+  GPU done pids=664418440,10072  (wgc/dwm child = pid6644, source = pid18440)
+=== 60s resource run mode=dwm source=edge, 2 cards @30 fps
+LONG mode=dwm src=edge secs=60 samples=60 cpu_core_avg%=0.00 cpu_all_avg%=0.00 peak_ws_mb=9.2 peak_private_mb=1.6 arrived/s=0.0 presented/s=[] src_iconic_at_end=false
+  GPU dwm.exe engtype=3d avg=1.05 max=3.96 samples=30  (wgc/dwm child = pid13712, source = pid8908)
+  GPU dwm.exe engtype=copy avg=0.03 max=0.04 samples=30  (wgc/dwm child = pid13712, source = pid8908)
+  GPU dwm.exe engtype=legacyoverlay avg=0 max=0 samples=30  (wgc/dwm child = pid13712, source = pid8908)
+  GPU dwm.exe engtype=ofa_0 avg=0 max=0 samples=30  (wgc/dwm child = pid13712, source = pid8908)
+  GPU dwm.exe engtype=security avg=0 max=0 samples=30  (wgc/dwm child = pid13712, source = pid8908)
+  GPU dwm.exe engtype=security_1 avg=0 max=0 samples=30  (wgc/dwm child = pid13712, source = pid8908)
+  GPU dwm.exe engtype=videodecode avg=0 max=0 samples=30  (wgc/dwm child = pid13712, source = pid8908)
+  GPU dwm.exe engtype=videoencode avg=0 max=0 samples=30  (wgc/dwm child = pid13712, source = pid8908)
+  GPU dwm.exe engtype=vr avg=0 max=0 samples=30  (wgc/dwm child = pid13712, source = pid8908)
+  GPU done pids=137128908,10072  (wgc/dwm child = pid13712, source = pid8908)
+NOTE source was minimized by an external actor (a); restored
+NOTE source was minimized by an external actor (h); restored
+DONE
