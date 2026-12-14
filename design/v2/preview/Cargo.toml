@@ -13,6 +13,8 @@ png = "0.17"
 # Only to switch on SVG/image decoding at runtime. With the winit backend this is enabled
 # transitively; here there is deliberately no backend, so it is enabled explicitly.
 # Same pinned version as slint; design tool only, the app does not need this.
+# Brand preview PNGs (bin `brand`). Same resvg as slint's SVG path, no extra download.
+resvg = { version = "=0.49.0", default-features = false }
 i-slint-core = { version = "=1.19.1", default-features = false, features = ["image-decoders", "svg"] }
 
 [build-dependencies]

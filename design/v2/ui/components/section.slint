@@ -13,7 +13,7 @@ export component SectionHeader inherits HorizontalLayout {
             text: root.title;
             font-family: Theme.font; font-size: Theme.text-title; font-weight: Theme.weight-semibold;
             color: Theme.text-primary;
-            accessible-role: text;
+            accessible-role: AccessibleRole.text;
         }
         if root.description != "": Text {
             text: root.description;
@@ -49,6 +49,7 @@ export component SettingRow inherits VerticalLayout {
     in property <string> description;
     in property <bool> divider: true;
     in property <bool> enabled: true;
+    vertical-stretch: 0;
     if root.divider: Rectangle { height: 1px; background: Theme.border; }
     HorizontalLayout {
         min-height: Theme.row-height;
@@ -91,7 +92,7 @@ export component PageHeader inherits HorizontalLayout {
             text: root.title;
             font-family: Theme.font; font-size: Theme.text-heading; font-weight: Theme.weight-semibold;
             color: Theme.text-primary;
-            accessible-role: text;
+            accessible-role: AccessibleRole.text;
         }
         if root.subtitle != "": Text {
             text: root.subtitle;

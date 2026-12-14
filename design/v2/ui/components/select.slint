@@ -21,7 +21,7 @@ export component Select inherits Rectangle {
     border-radius: Theme.radius-sm;
     background: !enabled ? Theme.hover-layer : hovered ? Theme.neutral-fill-hover : Theme.neutral-fill;
     border-width: Theme.border-width;
-    border-color: focused ? Theme.focus-ring : Theme.border;
+    border-color: focused ? Theme.focus-ring : enabled ? Theme.border-strong : Theme.border;
     animate background, border-color { duration: Motion.dur-fast; easing: Motion.ease-color; }
     accessible-role: combobox;
     accessible-label: label;
@@ -34,7 +34,7 @@ export component Select inherits Rectangle {
         Text {
             text: root.value != "" ? root.value : root.placeholder;
             font-family: Theme.font; font-size: Theme.text-small;
-            color: !root.enabled ? Theme.text-disabled : root.value != "" ? Theme.text-primary : Theme.text-secondary;
+            color: !root.enabled ? Theme.text-disabled : (root.value != "" || root.hovered) ? Theme.text-primary : Theme.text-secondary;
             vertical-alignment: center;
             overflow: elide;
             horizontal-stretch: 1;
@@ -82,9 +82,10 @@ export component SelectMenu inherits Rectangle {
                 Rectangle { height: 1px; background: Theme.border; }
             }
             item := Rectangle {
+                property <bool> hot: !e.disabled && (item-ta.has-hover || root.demo-hover == i);
                 height: Theme.control-md;
                 border-radius: Theme.radius-sm;
-                background: !e.disabled && (item-ta.has-hover || root.demo-hover == i) ? Theme.hover-layer : transparent;
+                background: self.hot ? Theme.hover-layer : transparent;
                 HorizontalLayout {
                     padding-left: Theme.space-2; padding-right: Theme.space-2;
                     spacing: Theme.space-2;
@@ -98,14 +99,15 @@ export component SelectMenu inherits Rectangle {
                     Text {
                         text: e.text;
                         font-family: Theme.font; font-size: Theme.text-small;
-                        color: e.disabled ? Theme.text-disabled : e.danger ? Theme.danger : Theme.text-primary;
+                        // Hover layer on elevated: danger -> danger-hover (4.59:1), secondary -> primary.
+                        color: e.disabled ? Theme.text-disabled : e.danger ? (item.hot ? Theme.danger-hover : Theme.danger) : Theme.text-primary;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                     }
                     if e.shortcut != "": Text {
                         text: e.shortcut;
                         font-family: Theme.font; font-size: Theme.text-caption;
-                        color: Theme.text-secondary;
+                        color: item.hot ? Theme.text-primary : Theme.text-secondary;
                         vertical-alignment: center;
                     }
                     if e.submenu: Icon { source: Icons.chevron-right; tint: Theme.text-secondary; }

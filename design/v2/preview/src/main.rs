@@ -67,5 +67,12 @@ fn main() {
         shot(&out, &format!("home-lost-{theme}"), |ui| cfg(ui, 0, SourceState::Lost, false));
         shot(&out, &format!("home-lowconf-{theme}"), |ui| cfg(ui, 0, SourceState::LowConfidence, false));
         shot(&out, &format!("home-clickthrough-{theme}"), |ui| cfg(ui, 0, SourceState::Live, true));
+        shot(&out, &format!("sources-{theme}"), |ui| cfg(ui, 1, SourceState::Live, false));
+        shot(&out, &format!("appearance-{theme}"), |ui| cfg(ui, 2, SourceState::Live, false));
+        shot(&out, &format!("layouts-{theme}"), |ui| cfg(ui, 3, SourceState::Live, false));
+        shot(&out, &format!("settings-{theme}"), |ui| cfg(ui, 4, SourceState::Live, false));
+        shot(&out, &format!("about-{theme}"), |ui| cfg(ui, 5, SourceState::Live, false));
+        shot(&out, &format!("components-controls-{theme}"), |ui| cfg(ui, 6, SourceState::Live, false));
+        shot(&out, &format!("components-patterns-{theme}"), |ui| cfg(ui, 7, SourceState::Live, false));
     }
 }

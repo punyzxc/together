@@ -14,12 +14,12 @@ export component ListItem inherits Rectangle {
     in property <DemoState> demo: DemoState.none;
     callback clicked();
 
-    property <bool> hovered: enabled && (ta.has-hover || demo == DemoState.hover);
+    out property <bool> hovered: enabled && (ta.has-hover || demo == DemoState.hover);
     property <bool> focused: enabled && (fs.has-focus || demo == DemoState.focus);
 
     min-height: 52px;
     border-radius: Theme.radius-md;
-    background: selected ? Theme.accent-subtle : hovered ? Theme.hover-layer : transparent;
+    background: selected ? Theme.selected-layer : hovered ? Theme.hover-layer : transparent;
     animate background { duration: Motion.dur-fast; easing: Motion.ease-color; }
     accessible-role: list-item;
     accessible-label: title;
@@ -53,7 +53,8 @@ export component ListItem inherits Rectangle {
             if root.meta != "": Text {
                 text: root.meta;
                 font-family: Theme.font; font-size: Theme.text-caption;
-                color: root.enabled ? Theme.text-secondary : Theme.text-disabled;
+                // On hover/selected layers text-secondary drops below 4.5:1 (dark) -> primary.
+                color: !root.enabled ? Theme.text-disabled : (root.selected || root.hovered) ? Theme.text-primary : Theme.text-secondary;
                 overflow: elide;
             }
         }
@@ -78,7 +79,7 @@ export component SourceRow inherits ListItem {
     if root.kind-label != "": Rectangle {
         height: 20px;
         border-radius: Theme.radius-xs;
-        background: Theme.hover-layer;
+        background: transparent;
         border-width: Theme.border-width;
         border-color: Theme.border;
         HorizontalLayout {
@@ -86,7 +87,7 @@ export component SourceRow inherits ListItem {
             Text {
                 text: root.kind-label;
                 font-family: Theme.font; font-size: Theme.text-caption; font-weight: Theme.weight-medium;
-                color: root.enabled ? Theme.text-secondary : Theme.text-disabled;
+                color: !root.enabled ? Theme.text-disabled : (root.selected || root.hovered) ? Theme.text-primary : Theme.text-secondary;
                 vertical-alignment: center;
             }
         }

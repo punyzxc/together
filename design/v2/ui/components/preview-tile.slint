@@ -26,7 +26,7 @@ export component PreviewTile inherits Rectangle {
             Image {
                 source: Icons.user;
                 width: min(root.height * 0.32, 48px); height: self.width;
-                colorize: Theme.border;
+                colorize: Theme.dark ? Theme.border : Theme.text-disabled;
             }
         }
     }

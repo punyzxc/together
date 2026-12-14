@@ -14,6 +14,8 @@ export component TextField inherits VerticalLayout {
     property <bool> focused: enabled && (input.has-focus || demo == DemoState.focus);
     property <bool> hovered: enabled && (ta.has-hover || demo == DemoState.hover);
     spacing: Theme.space-1;
+    preferred-width: 160px;
+    horizontal-stretch: 1;
 
     box := Rectangle {
         height: Theme.control-md;
@@ -23,7 +25,7 @@ export component TextField inherits VerticalLayout {
         border-color: !root.enabled ? Theme.border : root.error != "" ? Theme.danger
             : root.focused ? Theme.focus-ring : root.hovered ? Theme.text-secondary : Theme.border-strong;
         animate border-color { duration: Motion.dur-fast; easing: Motion.ease-color; }
-        ta := TouchArea { mouse-cursor: text; clicked => { input.focus(); } }
+        ta := TouchArea { mouse-cursor: MouseCursor.text; clicked => { input.focus(); } }
         input := TextInput {
             x: Theme.space-3; width: parent.width - 2 * Theme.space-3;
             text <=> root.text;

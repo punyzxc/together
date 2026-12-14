@@ -29,7 +29,7 @@ export component StatusBadge inherits Rectangle {
         : state == SourceState.lost ? Theme.danger-subtle
         : Theme.hover-layer;
     animate background { duration: Motion.dur-base; easing: Motion.ease-color; }
-    accessible-role: text;
+    accessible-role: AccessibleRole.text;
     accessible-label: label;
 
     HorizontalLayout {

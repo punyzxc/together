@@ -4,14 +4,14 @@ import { Theme } from "../tokens.slint";
 export component Keycap inherits Rectangle {
     in property <string> key;
     height: 22px;
-    min-width: 22px;
+    width: max(22px, k.preferred-width + 12px);
     border-radius: Theme.radius-xs;
     background: Theme.neutral-fill;
     border-width: Theme.border-width;
     border-color: Theme.border;
     HorizontalLayout {
         padding-left: 6px; padding-right: 6px;
-        Text {
+        k := Text {
             text: root.key;
             font-family: Theme.font; font-size: Theme.text-caption; font-weight: Theme.weight-medium;
             color: Theme.text-primary;

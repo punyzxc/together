@@ -1,0 +1,62 @@
+import { Theme, Motion } from "../tokens.slint";
+import { DemoState } from "state.slint";
+
+// Selectable tile (radio-card): layout presets, shapes. Visual slot via @children.
+export component OptionTile inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected;
+    in property <bool> enabled: true;
+    in property <DemoState> demo: DemoState.none;
+    callback clicked();
+
+    property <bool> hovered: enabled && (ta.has-hover || demo == DemoState.hover);
+    property <bool> focused: enabled && (fs.has-focus || demo == DemoState.focus);
+
+    preferred-width: 100px;
+    horizontal-stretch: 1;
+    border-radius: Theme.radius-md;
+    background: hovered && !selected ? Theme.hover-layer : transparent;
+    border-width: selected ? 1.5px : Theme.border-width;
+    border-color: selected ? Theme.accent : Theme.border;
+    animate background, border-color { duration: Motion.dur-fast; easing: Motion.ease-color; }
+    accessible-role: radio-button;
+    accessible-label: label;
+    accessible-checked: selected;
+
+    fs := FocusScope { enabled: root.enabled; }
+    VerticalLayout {
+        padding: Theme.space-2;
+        spacing: Theme.space-2;
+        Rectangle { vertical-stretch: 1; @children }
+        Text {
+            text: root.label;
+            font-family: Theme.font; font-size: Theme.text-small;
+            font-weight: root.selected ? Theme.weight-medium : Theme.weight-regular;
+            color: !root.enabled ? Theme.text-disabled : root.selected ? Theme.text-primary : Theme.text-secondary;
+            horizontal-alignment: center;
+            overflow: elide;
+            min-width: 0;
+        }
+    }
+    ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
+    if root.focused: Rectangle {
+        x: -3px; y: -3px; width: root.width + 6px; height: root.height + 6px;
+        border-radius: root.border-radius + 3px;
+        border-width: Theme.focus-width; border-color: Theme.focus-ring;
+    }
+}
+
+// Miniature monitor with card rectangles for layout presets (coordinates 0..1).
+export struct MiniCard { x: float, y: float, w: float, h: float }
+export component LayoutDiagram inherits Rectangle {
+    in property <[MiniCard]> cards;
+    in property <bool> active;
+    border-radius: Theme.radius-xs;
+    background: Theme.media;
+    for c in root.cards: Rectangle {
+        x: c.x * root.width; y: c.y * root.height;
+        width: c.w * root.width; height: c.h * root.height;
+        border-radius: 2px;
+        background: root.active ? Theme.accent : Theme.text-disabled;
+    }
+}

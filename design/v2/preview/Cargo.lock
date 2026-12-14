@@ -4336,6 +4336,7 @@ version = "0.0.0"
 dependencies = [
  "i-slint-core",
  "png 0.17.16",
+ "resvg",
  "slint",
  "slint-build",
 ]

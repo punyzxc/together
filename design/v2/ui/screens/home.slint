@@ -130,7 +130,7 @@ export component HomeScreen inherits Rectangle {
             SectionHeader {
                 title: "Камеры";
                 description: "Каждая камера становится отдельной карточкой на рабочем столе.";
-                Button { kind: ButtonKind.ghost; size: ButtonSize.small; text: "Исправить области"; has-icon: true; icon: Icons.square-dashed; }
+                Button { kind: ButtonKind.ghost; size: ButtonSize.small; text: "Исправить области"; has-icon: true; icon: Icons.square-dashed; enabled: root.state != SourceState.lost; }
             }
             HorizontalLayout {
                 height: 146px;
