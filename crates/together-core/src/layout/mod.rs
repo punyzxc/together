@@ -28,9 +28,11 @@
 //!    whose wrapped grid fits. Cards then never overlap and never leave the work area.
 //!    Only a work area too small for N cards of 1 px (degenerate) can still force overlap;
 //!    cards are then clamped inside the area.
+//!
 //! `Compact` never shrinks in step 1 (its minimum is its nominal width).
 //! Aspect is preserved. `Free`/`Custom` keep each card on its own
 //! monitor (a missing monitor sends it to the primary) and only clamp.
+//!
 //! Example, 1920x1080, two 16:9 cards: `Vertical` gives `(1584,16,320,180)` and
 //! `(1584,204,320,180)`; `Horizontal` gives `(16,16,320,180)` and `(344,16,320,180)`;
 //! `Compact` gives `(1720,8,192,108)` and `(1720,120,192,108)`.
