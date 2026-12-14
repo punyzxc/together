@@ -1,9 +1,12 @@
 //! Card window: borderless, always on top, never activated, with drag / corner-resize
 //! hit-testing, optional aspect lock and click-through.
 
+use crate::aspect::{lock_aspect, Edge};
+use crate::mask;
 use crate::{OverlayError, Result};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
+use together_core::Shape;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -22,59 +25,109 @@ pub(crate) struct WndShared {
     pub size_dirty: AtomicBool,
     /// `f32::to_bits` of width / height; 0 = no aspect lock.
     pub aspect_bits: AtomicU32,
+    /// Shape id and rounded radius bits (see `mask::encode`), read by WM_NCHITTEST.
+    pub shape_id: AtomicU32,
+    pub radius_bits: AtomicU32,
 }
 
 impl WndShared {
+    pub fn set_shape(&self, shape: Shape) {
+        let (id, r) = mask::encode(shape);
+        self.shape_id.store(id, Ordering::Relaxed);
+        self.radius_bits.store(r.to_bits(), Ordering::Relaxed);
+    }
+
+    fn shape(&self) -> Shape {
+        mask::decode(
+            self.shape_id.load(Ordering::Relaxed),
+            f32::from_bits(self.radius_bits.load(Ordering::Relaxed)),
+        )
+    }
+
     pub fn new(w: u32, h: u32) -> Arc<WndShared> {
         Arc::new(WndShared {
             width: AtomicU32::new(w),
             height: AtomicU32::new(h),
             size_dirty: AtomicBool::new(false),
             aspect_bits: AtomicU32::new(0),
+            shape_id: AtomicU32::new(0),
+            radius_bits: AtomicU32::new(0),
         })
     }
 }
 
-/// Hit-test code for point (`px`, `py`) inside a `w` x `h` card: corners resize, the rest drags.
-pub(crate) fn hit_test_code(w: i32, h: i32, px: i32, py: i32, grip: i32) -> u32 {
-    let (left, top) = (px < grip, py < grip);
-    let (right, bottom) = (w - px <= grip, h - py <= grip);
-    match (left, top, right, bottom) {
+/// Result of hit-testing a point on a card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Hit {
+    /// Outside the visible shape: the click goes to whatever is beneath (`HTTRANSPARENT`).
+    PassThrough,
+    Code(u32),
+}
+
+/// Hit-test for point (`px`, `py`) inside a `w` x `h` card of `shape`. Rectangular shapes resize
+/// from the corner squares; round shapes resize from the rim (quadrant picks the corner code);
+/// the rest drags. Points outside the shape pass through.
+pub(crate) fn hit_test(shape: Shape, w: i32, h: i32, px: i32, py: i32, grip: i32) -> Hit {
+    if !mask::contains(shape, w, h, px, py) {
+        return Hit::PassThrough;
+    }
+    let rectangular = matches!(shape, Shape::Rect | Shape::Square | Shape::Rounded { .. });
+    let (left, top, right, bottom);
+    if rectangular {
+        (left, top) = (px < grip, py < grip);
+        (right, bottom) = (w - px <= grip, h - py <= grip);
+        let corner = (left || right) && (top || bottom);
+        if !corner {
+            return Hit::Code(HTCAPTION);
+        }
+    } else {
+        let d = mask::signed_distance(shape, w as f32, h as f32, px as f32 + 0.5, py as f32 + 0.5);
+        if d < -(grip as f32) {
+            return Hit::Code(HTCAPTION);
+        }
+        (left, top) = (px * 2 < w, py * 2 < h);
+        (right, bottom) = (!left, !top);
+    }
+    Hit::Code(match (left, top, right, bottom) {
         (true, true, _, _) => HTTOPLEFT,
         (_, true, true, _) => HTTOPRIGHT,
         (true, _, _, true) => HTBOTTOMLEFT,
-        (_, _, true, true) => HTBOTTOMRIGHT,
-        _ => HTCAPTION,
+        _ => HTBOTTOMRIGHT,
+    })
+}
+
+fn edge_of(wmsz: u32) -> Edge {
+    match wmsz {
+        WMSZ_LEFT => Edge::Left,
+        WMSZ_RIGHT => Edge::Right,
+        WMSZ_TOP => Edge::Top,
+        WMSZ_BOTTOM => Edge::Bottom,
+        WMSZ_TOPLEFT => Edge::TopLeft,
+        WMSZ_TOPRIGHT => Edge::TopRight,
+        WMSZ_BOTTOMLEFT => Edge::BottomLeft,
+        _ => Edge::BottomRight,
     }
 }
 
 /// Adjusts a sizing rectangle to keep `ratio` (width / height) for the dragged `edge` (WMSZ_*).
 pub(crate) fn apply_aspect(r: &mut RECT, edge: u32, ratio: f32) {
-    if !(ratio.is_finite() && ratio > 0.0) {
-        return;
-    }
-    let w = (r.right - r.left).max(MIN_CARD_SIZE);
-    let h = (r.bottom - r.top).max(MIN_CARD_SIZE);
-    match edge {
-        WMSZ_LEFT | WMSZ_RIGHT => {
-            let nh = (w as f32 / ratio).round() as i32;
-            r.bottom = r.top + nh;
-        }
-        WMSZ_TOP | WMSZ_BOTTOM => {
-            let nw = (h as f32 * ratio).round() as i32;
-            r.right = r.left + nw;
-        }
-        WMSZ_TOPLEFT | WMSZ_TOPRIGHT => {
-            let nh = (w as f32 / ratio).round() as i32;
-            r.top = r.bottom - nh;
-        }
-        _ => {
-            let nh = (w as f32 / ratio).round() as i32;
-            r.bottom = r.top + nh;
-        }
-    }
+    let (l, t, rt, b) = lock_aspect(
+        (r.left, r.top, r.right, r.bottom),
+        edge_of(edge),
+        ratio,
+        MIN_CARD_SIZE,
+    );
+    *r = RECT {
+        left: l,
+        top: t,
+        right: rt,
+        bottom: b,
+    };
 }
 
+// SAFETY (contract): Windows calls this on the thread that created the window, with a valid `hwnd`
+// and message parameters as documented for each message; pointers in `lp` are only dereferenced
+// for the messages that define them (WM_GETMINMAXINFO, WM_SIZING).
 unsafe extern "system" fn card_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     // SAFETY: GWLP_USERDATA is either 0 or a pointer produced by Arc::into_raw in `create_card_window`
     // that stays valid until WM_NCDESTROY.
@@ -82,6 +135,10 @@ unsafe extern "system" fn card_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     match msg {
         WM_NCCALCSIZE if wp.0 != 0 => LRESULT(0), // client area = whole window (no frame)
         WM_NCHITTEST => {
+            if shared.is_null() {
+                // SAFETY: default processing of the message.
+                return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
+            }
             let (x, y) = (lp.0 as i16 as i32, (lp.0 >> 16) as i16 as i32);
             let mut r = RECT::default();
             // SAFETY: out pointer is valid.
@@ -89,13 +146,19 @@ unsafe extern "system" fn card_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             // SAFETY: plain query on our window.
             let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96) as i32;
             let grip = GRIP_96DPI * dpi / 96;
-            LRESULT(hit_test_code(
+            // SAFETY: `shared` is live until WM_NCDESTROY.
+            let shape = unsafe { &*shared }.shape();
+            match hit_test(
+                shape,
                 r.right - r.left,
                 r.bottom - r.top,
                 x - r.left,
                 y - r.top,
                 grip,
-            ) as isize)
+            ) {
+                Hit::PassThrough => LRESULT(HTTRANSPARENT as isize),
+                Hit::Code(c) => LRESULT(c as isize),
+            }
         }
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_ERASEBKGND => LRESULT(1),
@@ -250,6 +313,22 @@ pub(crate) fn show_no_activate(hwnd: HWND, visible: bool) {
     }
 }
 
+/// Re-asserts topmost without activating, moving or resizing.
+pub(crate) fn reassert_topmost(hwnd: HWND) {
+    // SAFETY: SetWindowPos on our own window.
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
+    }
+}
+
 pub(crate) fn destroy(hwnd: HWND) {
     // SAFETY: must run on the thread that created the window (the overlay thread).
     unsafe {
@@ -308,14 +387,42 @@ pub(crate) fn set_click_through(hwnd: HWND, on: bool) {
 mod tests {
     use super::*;
 
+    const G: i32 = 14;
+
     #[test]
-    fn hit_test_regions() {
-        assert_eq!(hit_test_code(200, 100, 2, 2, 14), HTTOPLEFT);
-        assert_eq!(hit_test_code(200, 100, 198, 2, 14), HTTOPRIGHT);
-        assert_eq!(hit_test_code(200, 100, 2, 98, 14), HTBOTTOMLEFT);
-        assert_eq!(hit_test_code(200, 100, 198, 98, 14), HTBOTTOMRIGHT);
-        assert_eq!(hit_test_code(200, 100, 100, 50, 14), HTCAPTION);
-        assert_eq!(hit_test_code(200, 100, 100, 2, 14), HTCAPTION);
+    fn hit_test_regions_for_rect() {
+        let c = |x, y| hit_test(Shape::Rect, 200, 100, x, y, G);
+        assert_eq!(c(2, 2), Hit::Code(HTTOPLEFT));
+        assert_eq!(c(198, 2), Hit::Code(HTTOPRIGHT));
+        assert_eq!(c(2, 98), Hit::Code(HTBOTTOMLEFT));
+        assert_eq!(c(198, 98), Hit::Code(HTBOTTOMRIGHT));
+        assert_eq!(c(100, 50), Hit::Code(HTCAPTION));
+        assert_eq!(c(100, 2), Hit::Code(HTCAPTION));
+        assert_eq!(c(200, 50), Hit::PassThrough);
+    }
+
+    #[test]
+    fn circle_passes_clicks_outside_and_resizes_from_the_rim() {
+        let c = |x, y| hit_test(Shape::Circle, 200, 200, x, y, G);
+        assert_eq!(c(2, 2), Hit::PassThrough);
+        assert_eq!(c(198, 198), Hit::PassThrough);
+        assert_eq!(c(100, 100), Hit::Code(HTCAPTION));
+        assert!(matches!(c(100, 3), Hit::Code(HTTOPLEFT | HTTOPRIGHT)));
+        assert_eq!(c(150, 150), Hit::Code(HTCAPTION));
+        assert_eq!(c(170, 170), Hit::Code(HTBOTTOMRIGHT));
+        assert_eq!(c(30, 30), Hit::Code(HTTOPLEFT));
+    }
+
+    #[test]
+    fn heart_notch_passes_through() {
+        assert_eq!(
+            hit_test(Shape::Heart, 200, 200, 100, 0, G),
+            Hit::PassThrough
+        );
+        assert_eq!(
+            hit_test(Shape::Heart, 200, 200, 100, 100, G),
+            Hit::Code(HTCAPTION)
+        );
     }
 
     #[test]
