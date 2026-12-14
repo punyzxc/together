@@ -118,20 +118,20 @@ pub fn run(metrics_secs: u64, probe_only: bool) -> Res<usize> {
     }
     let (mut rig, slot) = Rig::start(&gpu, &host, &src)?;
     let t0 = Instant::now();
-    while rig.session.frames_arrived() == 0 && t0.elapsed() < Duration::from_secs(3) {
+    while rig.session.frames_arrived() < 10 && t0.elapsed() < Duration::from_secs(3) {
         std::thread::sleep(Duration::from_millis(10));
     }
     let arrived = rig.session.frames_arrived();
     rep.check(
-        "E0 WGC delivers frames for an off-screen window",
-        arrived > 0,
+        "E0 WGC delivers a continuous stream (>= 10 frames) for an off-screen window",
+        arrived >= 10,
         format!(
             "frames_arrived={arrived} first_frame_after={:?} content={:?}",
             t0.elapsed(),
             rig.session.content_size()
         ),
     );
-    if arrived == 0 {
+    if arrived < 10 {
         println!(
             "STOP: no frames for an off-screen window; GUI tests halted (needs a user time slot)"
         );
