@@ -1,5 +1,7 @@
 # Together — agent context
 
+> **⚠ Пересмотр (2026-12-13):** пользователь решил делать окно управления тоже на нативном Rust ради низкого потребления RAM и маленького exe. Tauri/WebView2/React/TypeScript/shadcn/ts-rs НЕ скаффолдить. UI-тулкит выбирается спайком S-02 (кандидаты: Slint, egui, iced). Палитра и визуальный стиль на пересмотре (задача D-03: светлая тема по референсу 1, тёмная по референсу 2 — розовый пиксель-арт). Ниже устаревшие пункты про Tauri/React/графит действуют только до закрытия S-02/D-03; ADR-0002 и ADR-0005 будут переведены в Superseded.
+
 ## Goal
 Windows 11 app "Together" ("Just the two of us."): pick an existing window (Discord, Telegram, browser call), select >=2 regions, show each as a live borderless always-on-top card (shapes, frames, click-through) over a movie.
 Local-only, no account, no own server, no telemetry (Overlay product, MVP). Together Rooms is an optional post-MVP extension (ADR-0003).

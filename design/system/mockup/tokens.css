@@ -1,0 +1,116 @@
+/* Together — tokens, generated 1:1 from design/system/SPEC.md (D-03) §1, §3, §4, §9.
+   Names = spec token names, dots -> hyphens. "—" in the spec = token not defined for that theme. */
+
+:root {
+  /* §3 families */
+  --font-pixel: "Tiny5", monospace;
+  --font-sans: "Inter", sans-serif;
+
+  /* §3 type roles: weight size/line family */
+  --type-display-title: 400 24px/32px "Tiny5", monospace;
+  --type-display-section: 400 16px/24px "Tiny5", monospace;
+  --type-display-initial-card: 700 32px/32px "Tiny5", monospace;
+  --type-display-initial-preview: 400 24px/24px "Tiny5", monospace;
+  --type-button-primary-light: 700 19px/24px "Inter", sans-serif;
+  --type-button-primary-dark: 400 16px/16px "Tiny5", monospace; /* UPPERCASE */
+  --type-body: 400 14px/20px "Inter", sans-serif;
+  --type-body-strong: 600 14px/20px "Inter", sans-serif;
+  --type-ui: 500 13px/16px "Inter", sans-serif;
+  --type-ui-strong: 600 13px/16px "Inter", sans-serif; /* secondary button, selected segment */
+  --type-caption: 400 12px/16px "Inter", sans-serif;
+  --type-caption-strong: 600 12px/16px "Inter", sans-serif; /* name chip */
+  --type-kbd: 600 11px/16px "Inter", sans-serif;
+
+  /* §4 spacing */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+
+  /* §4 geometry shared by both themes */
+  --grid-pitch: 16px;
+  --border: 1px;
+  --corner-step: 2px;          /* light only */
+  --corner-chamfer: 6px;       /* light only */
+  --decoration-unit: 2px;      /* light */
+  --led-cell: 3px;             /* dark: 3 px cell + 1 px gap */
+  --led-gap: 1px;
+  --extrude-offset: 2px;       /* dark title extrusion 0/+2 */
+
+  /* §9 motion */
+  --dur-fast: 120ms;
+  --dur-base: 160ms;
+  --dur-slow: 200ms;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+
+  /* §6 floating-card demo backdrop (neutral stand-in, not a theme token) */
+  --movie-from: #1E1E1E;
+  --movie-to: #0A0A0A;
+}
+
+:root[data-theme="light"] {
+  --bg-app: #F4F4F4;
+  --grid-line: #F1F1F1;
+  --surface-panel: #FDE3F0;
+  --surface-field: #FBF8F9;
+  --surface-tile: #FBF8F9;      /* "surface.field / tile" */
+  --surface-hover: #F9ECF2;
+  --border-subtle: #D3D0D2;
+  --accent: #F23E94;
+  --accent-edge: #D54284;
+  --accent-side: #D54284;       /* "accent.edge / side" */
+  --accent-outline: #CB3B85;
+  --accent-strong: #D01764;
+  --accent-hover: #E33D8C;      /* derived, palette.png accent.hover */
+  --text-primary: #0A0409;
+  --text-body: #2B2B2B;
+  --text-muted: #6F636C;
+  --text-on-accent: #FFFFFF;
+  --text-disabled: #9E969C;
+  --heart: #F81D7B;
+  --heart-shade: #D01764;
+  --heart-highlight: #FFD1FF;
+  --sparkle: #CC3577;
+  --sparkle-glint: #FFEBFE;
+  --focus-ring: #D01764;
+  --close-hover: #C42B1C;       /* Windows 11 system value */
+  --radius-panel: 8px;
+  --radius-small: 4px;
+}
+
+:root[data-theme="dark"] {
+  --bg-app: #2B161B;
+  --grain-lo: #251014;
+  --grain-hi: #321D22;
+  --wireframe-src: #A04E76;
+  --grid-line: #45222F;
+  --surface-panel: #3E1F29;
+  --surface-field: #532A38;
+  --surface-tile: #532A38;      /* "surface.field / tile" */
+  --surface-hover: #351B22;
+  --border-subtle: #532A38;
+  --accent: #A15779;
+  --accent-edge: #C57F9D;
+  --accent-side: #C57F9D;       /* "accent.edge / side" */
+  --accent-outline: #E29ABD;
+  --accent-strong: #F6AAD3;
+  --accent-top: #FFEFFE;
+  --accent-inner: #CC7EA5;
+  --accent-hover: #A15779;      /* spec: hover keeps the fill */
+  --extrude: #A04C74;
+  --text-primary: #FFE3F9;
+  --text-body: #FED2E7;
+  --text-muted: #B79DAE;
+  --text-on-accent: #FFEEFF;
+  --text-disabled: #806874;
+  --heart: #FFD3EE;
+  --sparkle-glint: #FFEFFE;
+  --focus-ring: #F6AAD3;
+  --close-hover: #C42B1C;
+  --radius-panel: 0;
+  --radius-small: 0;
+  --border-side: 2px;
+  --border-top-highlight: 1px;
+}

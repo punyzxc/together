@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><title>Together flow</title>
+<style>
+@font-face{font-family:Tiny5;src:url(../../design/system/mockup/fonts/Tiny5-Regular.ttf)}
+@font-face{font-family:Inter;font-weight:400;src:url(../../design/system/mockup/fonts/Inter-Regular.ttf)}
+@font-face{font-family:Inter;font-weight:600;src:url(../../design/system/mockup/fonts/Inter-SemiBold.ttf)}
+*{box-sizing:border-box;margin:0}
+body{width:1100px;height:620px;background:#F4F4F4;font:400 14px/20px Inter,sans-serif;color:#2B2B2B;position:relative;overflow:hidden}
+.t{font-family:Tiny5,monospace;font-size:16px;color:#0A0409}
+.box{position:absolute;border:1px solid #CB3B85;background:#FDE3F0;border-radius:4px}
+.box>.t{position:absolute;left:12px;top:10px}
+.sub{position:absolute;left:12px;color:#6F636C;font-size:12px;line-height:16px}
+.tile{position:absolute;background:#FBF8F9;border:1px solid #D3D0D2;border-radius:4px;font-size:12px;color:#6F636C;display:flex;align-items:center;justify-content:center}
+.tile.sel{border:2px solid #D01764;color:#D01764;font-weight:600}
+.lane{position:absolute;background:#FBF8F9;border:1px solid #D3D0D2;border-radius:4px;height:48px;font-size:13px;display:flex;align-items:center;justify-content:center;font-weight:600;color:#0A0409}
+.movie{background:linear-gradient(#1E1E1E,#0A0A0A);border-color:#0A0409}
+.movie>.t{color:#FFE3F9}.movie .sub{color:#B79DAE}
+.card{position:absolute;border:2px solid #F23E94;background:#FBF8F9;border-radius:8px;font-size:12px;font-weight:600;color:#D01764;display:flex;align-items:center;justify-content:center}
+.card.c{border-radius:50%}
+.lbl{position:absolute;font-size:12px;line-height:16px;color:#2B2B2B;text-align:center;font-weight:600}
+.note{position:absolute;font-size:12px;line-height:16px;color:#6F636C}
+svg{position:absolute;left:0;top:0}
+</style></head><body>
+<svg width="1100" height="620" viewBox="0 0 1100 620">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="#D01764"/></marker></defs>
+<line x1="352" y1="290" x2="418" y2="290" stroke="#D01764" stroke-width="2" marker-end="url(#a)"/>
+<line x1="684" y1="262" x2="752" y2="262" stroke="#D01764" stroke-width="2" marker-end="url(#a)"/>
+<line x1="684" y1="338" x2="752" y2="338" stroke="#D01764" stroke-width="2" marker-end="url(#a)"/>
+</svg>
+
+<div class="box" style="left:24px;top:60px;width:328px;height:440px"><div class="t">Окно Discord</div>
+<div class="sub" style="top:34px">окно звонка, как оно есть</div></div>
+<div class="tile sel" style="left:44px;top:130px;width:140px;height:100px">камера друга</div>
+<div class="tile sel" style="left:192px;top:130px;width:140px;height:100px">моя камера</div>
+<div class="tile" style="left:44px;top:240px;width:288px;height:120px">остальной интерфейс звонка</div>
+<div class="note" style="left:44px;top:372px;width:288px">Рамки: две области, выбранные мышью. Остальное окно Together не использует.</div>
+
+<div class="lbl" style="left:352px;top:236px;width:66px">захват окна (WGC)</div>
+<div class="note" style="left:352px;top:300px;width:66px;text-align:center">только это окно</div>
+
+<div class="box" style="left:418px;top:60px;width:266px;height:440px"><div class="t">Together</div>
+<div class="sub" style="top:34px">локально, без сервера</div></div>
+<div class="lane" style="left:438px;top:238px;width:226px">область 1 &rarr; карточка 1</div>
+<div class="lane" style="left:438px;top:314px;width:226px">область 2 &rarr; карточка 2</div>
+<div class="note" style="left:438px;top:380px;width:226px">вырезка, форма, рамка. Один захват окна на все карточки.</div>
+
+<div class="box movie" style="left:752px;top:60px;width:324px;height:440px"><div class="t">Фильм (любой плеер)</div>
+<div class="sub" style="top:34px">поверх: карточки, всегда сверху</div></div>
+<div class="card" style="left:776px;top:232px;width:120px;height:68px">карточка 1</div>
+<div class="card c" style="left:924px;top:300px;width:100px;height:100px">карточка 2</div>
+
+<div class="note" style="left:24px;top:524px;width:1052px"><b style="color:#0A0409">Видит друг:</b> только то, что вы и так отправляете в Discord (своя камера и экран). Карточки существуют только на вашем мониторе, в Discord и к другу ничего не отправляется.</div>
+<div class="note" style="left:24px;top:564px;width:1052px"><b style="color:#0A0409">Не делается:</b> внедрение в процесс Discord, чтение токенов или API Discord, запись видео на диск.</div>
+</body></html>

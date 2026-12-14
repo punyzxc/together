@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1100">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#F4F4F4">
+<title>Together — Главная (светлая тема)</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="mockup.css">
+</head>
+<body class="home">
+<div class="win">
+
+<header class="titlebar">
+  <img class="logo" src="../assets/logo-mark-light.svg" alt="">
+  <span class="wordmark" translate="no">Together</span>
+  <button class="wbtn" style="left:962px" title="Свернуть" aria-label="Свернуть"><svg class="i " width="16" height="16" viewBox="0 0 24 24" stroke-width="2" aria-hidden="true"><path d="M5 12h14" /></svg></button>
+  <button class="wbtn" style="left:1008px" title="Развернуть" aria-label="Развернуть"><svg class="i " width="16" height="16" viewBox="0 0 24 24" stroke-width="2" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2" /></svg></button>
+  <button class="wbtn close" style="left:1054px" title="Закрыть" aria-label="Закрыть"><svg class="i " width="16" height="16" viewBox="0 0 24 24" stroke-width="2" aria-hidden="true"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></button>
+</header>
+
+<aside class="sidebar">
+  <nav aria-label="Разделы">
+    <a class="nav-item" href="#" aria-current="page" style="top:12px"><svg class="i " width="18" height="18" viewBox="0 0 24 24" stroke-width="1.5" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" /><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg><span>Главная</span></a>
+    <a class="nav-item" href="#" style="top:52px"><svg class="i " width="18" height="18" viewBox="0 0 24 24" stroke-width="1.5" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2" /><path d="M14 4v4" /><path d="M18 4v4" /><path d="M2 8h20" /></svg><span>Источники</span></a>
+    <a class="nav-item" href="#" style="top:92px"><svg class="i " width="18" height="18" viewBox="0 0 24 24" stroke-width="1.5" aria-hidden="true"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z" /><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12" /><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17" /></svg><span>Оверлей</span></a>
+    <a class="nav-item" href="#" style="top:132px"><svg class="i " width="18" height="18" viewBox="0 0 24 24" stroke-width="1.5" aria-hidden="true"><path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z" /><circle cx="13.5" cy="6.5" r=".5" fill="currentColor" /><circle cx="17.5" cy="10.5" r=".5" fill="currentColor" /><circle cx="6.5" cy="12.5" r=".5" fill="currentColor" /><circle cx="8.5" cy="7.5" r=".5" fill="currentColor" /></svg><span>Оформление</span></a>
+    <a class="nav-item" href="#" style="top:172px"><svg class="i " width="18" height="18" viewBox="0 0 24 24" stroke-width="1.5" aria-hidden="true"><rect width="7" height="7" x="3" y="3" rx="1" /><rect width="7" height="7" x="14" y="3" rx="1" /><rect width="7" height="7" x="14" y="14" rx="1" /><rect width="7" height="7" x="3" y="14" rx="1" /></svg><span>Раскладки</span></a>
+    <a class="nav-item" href="#" style="top:212px"><svg class="i " width="18" height="18" viewBox="0 0 24 24" stroke-width="1.5" aria-hidden="true"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" /><circle cx="12" cy="12" r="3" /></svg><span>Настройки</span></a>
+  </nav>
+  <div class="status-divider"></div>
+  <!-- copy:pending on-state strings, not rendered in this off state: «Оверлей включён» (status), «Выключить оверлей» (primary) -->
+  <div class="status" role="status"><img class="heart" src="../assets/heart-r1-off.svg" width="14" height="14" alt=""><span class="label">Оверлей выключен</span></div>
+</aside>
+
+<main class="content">
+  <h1 class="page-title"><span class="face">Главная</span></h1>
+  <img class="sparkle" src="../assets/sparkle-r1.svg" width="18" height="22" alt="">
+
+  <section class="source" aria-label="Источник">
+    <div class="tile"><svg class="i " width="20" height="20" viewBox="0 0 24 24" stroke-width="2" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2" /><path d="M14 4v4" /><path d="M18 4v4" /><path d="M2 8h20" /></svg></div>
+    <div class="l1">Discord — голосовой канал «Кино-вечер»</div>
+    <div class="l2"><!-- copy:pending -->Выбраны 2 области камеры</div>
+    <button class="btn-secondary"><!-- copy:pending --><span>Сменить</span></button>
+  </section>
+
+  <section class="panel" id="panel-cards" aria-labelledby="h-cards">
+    <h2 id="h-cards"><!-- copy:pending -->Карточки</h2>
+    <div class="preview p1"><span aria-hidden="true">А</span><span class="chip">Аня</span></div>
+    <div class="preview p2"><span aria-hidden="true">Я</span><span class="chip">Я</span></div>
+    <span class="cap" style="left:16px;top:212px" id="l-layout"><!-- copy:pending -->Раскладка:</span>
+    <div class="seg" role="radiogroup" aria-labelledby="l-layout" style="left:140px;top:204px;width:372px">
+      <span class="seg-bg"></span>
+      <button class="seg-item" role="radio" aria-checked="true">Рядом</button>
+      <button class="seg-item" role="radio" aria-checked="false"><!-- copy:pending -->Столбиком</button>
+      <button class="seg-item" role="radio" aria-checked="false"><!-- copy:pending -->Вручную</button>
+    </div>
+  </section>
+
+  <section class="panel" id="panel-quick" aria-labelledby="h-quick">
+    <h2 id="h-quick"><!-- copy:pending -->Быстрые настройки</h2>
+    <div class="row" style="top:48px"><span id="t1">Поверх всех окон</span><button class="toggle" role="switch" aria-checked="true" aria-labelledby="t1"><span class="knob"></span></button></div>
+    <div class="row" style="top:84px"><span id="t2">Сквозные клики</span><button class="toggle" role="switch" aria-checked="false" aria-labelledby="t2"><span class="knob"></span></button></div>
+    <span class="cap" style="left:16px;top:128px" id="l-mode">Режим:</span>
+    <div class="seg" role="radiogroup" aria-labelledby="l-mode" style="left:16px;top:148px;width:255px">
+      <span class="seg-bg"></span>
+      <button class="seg-item" role="radio" aria-checked="false">Эко</button>
+      <button class="seg-item" role="radio" aria-checked="true">Баланс</button>
+      <button class="seg-item" role="radio" aria-checked="false">Качество</button>
+    </div>
+  </section>
+
+  <button class="btn-primary"><span>Включить оверлей</span></button>
+
+  <p class="hint"><span class="kbd">Ctrl</span>+<span class="kbd">Shift</span>+<span class="kbd">O</span>&nbsp;— показать или скрыть оверлей</p>
+</main>
+
+</div>
+</body>
+</html>
