@@ -1,0 +1,24 @@
+import { AboutSlint } from "std-widgets.slint";
+import "../fonts/Inter-Regular.ttf";
+import "../fonts/Inter-Medium.ttf";
+import "../fonts/Inter-SemiBold.ttf";
+
+export component Preview inherits Window {
+    in property <int> screen;
+    width: 1100px; height: 720px;
+    background: #1C1D21;
+    VerticalLayout {
+        padding: 24px; spacing: 12px;
+        Text { text: "Главная — Regular 400 Источник подключён"; font-family: "Inter"; font-size: 14px; font-weight: 400; color: #F4F4F5; }
+        Text { text: "Главная — Medium 500 Источник подключён"; font-family: "Inter"; font-size: 14px; font-weight: 500; color: #F4F4F5; }
+        Text { text: "Главная — SemiBold 600 Источник подключён"; font-family: "Inter"; font-size: 14px; font-weight: 600; color: #F4F4F5; }
+        Text { text: "Главная — SemiBold 600 20px"; font-family: "Inter"; font-size: 20px; font-weight: 600; color: #F4F4F5; }
+        HorizontalLayout { spacing: 8px; alignment: start;
+            Image { source: @image-url("../icons/heart.svg"); width: 20px; height: 20px; colorize: #E58BAF; }
+            Image { source: @image-url("../icons/settings.svg"); width: 16px; height: 16px; colorize: #A5A6AE; }
+            Image { source: @image-url("../icons/house.svg"); width: 24px; height: 24px; colorize: #F4F4F5; }
+        }
+        Rectangle { height: 1px; background: #41434B; }
+        AboutSlint { }
+    }
+}
