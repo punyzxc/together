@@ -9,6 +9,8 @@ mod device;
 mod error;
 mod session;
 
+pub mod discovery;
+
 pub use device::GpuDevice;
 pub use error::{CaptureError, Result};
 pub use session::{
