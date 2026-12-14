@@ -385,7 +385,7 @@ pub fn run(metrics_secs: u64, probe_only: bool) -> Res<usize> {
     rep.check(
         "E2 degenerate region is rejected",
         matches!(bad, Err(together_overlay::OverlayError::InvalidRegion(_))),
-        "create_card with a zero-width region".to_string(),
+        "create_card with a zero-width region",
     );
 
     // ---- E3: occluded by an own window --------------------------------------------------------------
