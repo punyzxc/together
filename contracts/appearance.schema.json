@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "slot": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535
+    },
+    "CardAppearance": {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1},
+        "shape": {
+          "enum": ["rect", "rounded", "square", "circle", "oval", "heart"]
+        },
+        "frame": {
+          "enum": ["none", "thin", "thick", "double", "polaroid", "film_strip", "minimal", "pixel", "hearts", "stars"]
+        },
+        "border_color": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "border_width": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 64
+        },
+        "radius": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 512
+        },
+        "padding": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 64
+        },
+        "decor_opacity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "decor_scale": {
+          "type": "number",
+          "minimum": 0.25,
+          "maximum": 4
+        },
+        "shadow": {"type": "boolean"},
+        "filter": {
+          "enum": ["none", "warm", "cool", "grayscale", "retro", "vhs", "soft_light", "saturation", "contrast", "brightness"]
+        },
+        "intensity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "preset_id": {
+          "enum": [null, "minimal", "pixel", "polaroid"]
+        }
+      },
+      "required": ["version", "shape", "frame", "border_color", "border_width", "radius", "padding", "decor_opacity", "decor_scale", "shadow", "filter", "intensity", "preset_id"],
+      "additionalProperties": false
+    }
+  },
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1},
+        "type": {"const": "appearance.update"},
+        "participant_id": {"$ref": "#/$defs/slot"},
+        "appearance": {"$ref": "#/$defs/CardAppearance"}
+      },
+      "required": ["version", "type", "participant_id", "appearance"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1},
+        "type": {"const": "reaction.send"},
+        "target": {"$ref": "#/$defs/slot"},
+        "reaction": {
+          "enum": ["heart", "star", "laugh", "clap"]
+        }
+      },
+      "required": ["version", "type", "target", "reaction"],
+      "additionalProperties": false
+    }
+  ]
+}
