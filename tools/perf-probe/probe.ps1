@@ -5,7 +5,7 @@
 .DESCRIPTION
   Dependency-free resource probe for owner-run tests of Together.exe.
   Windows PowerShell 5.1+. Locale-independent: GPU data comes from the
-  Win32_PerfFormattedData_GPUPerformanceCounters_* CIM classes, whose names
+  Win32_PerfRawData_GPUPerformanceCounters_* CIM classes, whose names
   are not translated, and CPU/RAM from System.Diagnostics.Process.
   Output never contains window titles, user names or full paths of other
   processes: processes are identified by pid only.
@@ -40,22 +40,38 @@ function Get-TargetProcesses {
     return @(Get-Process -Name $name -ErrorAction SilentlyContinue)
 }
 
+$script:prevGpu = @{}
+
 function Get-GpuSample([int[]]$Pids) {
-    # Returns @{ Gpu3d = percent; VramMB = megabytes; Available = bool }
+    # Returns @{ Gpu3d = percent; VramMB = megabytes; Available = bool }.
+    # 3D utilization is computed from the raw 100ns running-time counters
+    # (delta of UtilizationPercentage over delta of Timestamp_Sys100NS), so it
+    # keeps fractions of a percent; the formatted class rounds to whole
+    # percents, which would hide a 0.2% workload.
     $result = @{ Gpu3d = 0.0; VramMB = 0.0; Available = $true }
     try {
-        $engines = Get-CimInstance -ClassName Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -ErrorAction Stop
-        $memory = Get-CimInstance -ClassName Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory -ErrorAction Stop
+        $engines = Get-CimInstance -ClassName Win32_PerfRawData_GPUPerformanceCounters_GPUEngine -ErrorAction Stop
+        $memory = Get-CimInstance -ClassName Win32_PerfRawData_GPUPerformanceCounters_GPUProcessMemory -ErrorAction Stop
     } catch {
         $result.Available = $false
         return $result
     }
+    $seen = @{}
     foreach ($p in $Pids) {
         $prefix = 'pid_' + $p + '_'
         foreach ($e in $engines) {
-            if ($e.Name.StartsWith($prefix) -and $e.Name.EndsWith('engtype_3D')) {
-                $result.Gpu3d += [double]$e.UtilizationPercentage
+            if (-not ($e.Name.StartsWith($prefix) -and $e.Name.EndsWith('engtype_3D'))) { continue }
+            $busy = [double]$e.UtilizationPercentage
+            $stamp = [double]$e.Timestamp_Sys100NS
+            $seen[$e.Name] = $true
+            if ($script:prevGpu.ContainsKey($e.Name)) {
+                $prev = $script:prevGpu[$e.Name]
+                $dt = $stamp - $prev[1]
+                if ($dt -gt 0) {
+                    $result.Gpu3d += [Math]::Max(0.0, 100.0 * ($busy - $prev[0]) / $dt)
+                }
             }
+            $script:prevGpu[$e.Name] = @($busy, $stamp)
         }
         foreach ($m in $memory) {
             if ($m.Name.StartsWith($prefix)) {
@@ -104,7 +120,7 @@ foreach ($p in $procs) {
 }
 if (-not $cpuAvailable) { Write-Host 'perf-probe: CPU time is not readable for this process (run as the same user, not elevated); CPU will be reported as unavailable.' }
 $prevTime = [Diagnostics.Stopwatch]::StartNew()
-# Prime the formatted GPU counters; the first formatted sample is often 0.
+# Prime the raw GPU counters so the first sample has a previous value.
 $null = Get-GpuSample $pids
 
 for ($i = 1; $i -le $Seconds; $i++) {

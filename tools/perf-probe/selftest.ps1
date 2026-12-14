@@ -11,10 +11,13 @@ $failed = @()
 try {
     $csv = Join-Path $dir 'self.csv'
     # Keep this process busy so CPU is non-zero while the child samples it.
-    $job = Start-Job { $end = (Get-Date).AddSeconds(5); while ((Get-Date) -lt $end) { [Math]::Sqrt(12345) | Out-Null } }
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $probe -Id $PID -Seconds 3 -Out $csv | Out-Null
-    $code = $LASTEXITCODE
-    Stop-Job $job -ErrorAction SilentlyContinue; Remove-Job $job -Force -ErrorAction SilentlyContinue
+    # The probe runs as a child while this process burns CPU, so the probed
+    # process ($PID) has non-zero CPU time.
+    $child = Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $probe + '"'), '-Id', $PID, '-Seconds', 3, '-Out', ('"' + $csv + '"'))
+    $end = (Get-Date).AddSeconds(4.5)
+    while ((Get-Date) -lt $end -and -not $child.HasExited) { [Math]::Sqrt(12345) | Out-Null }
+    $child.WaitForExit()
+    $code = $child.ExitCode
     if ($code -ne 0) { $failed += "probe exit code $code, expected 0" }
     if (-not (Test-Path $csv)) { $failed += 'csv not written' } else {
         $rows = @(Import-Csv $csv)
@@ -23,6 +26,9 @@ try {
         if (($actual -join ',') -ne ($expected -join ',')) { $failed += "columns: $($actual -join ',')" }
         if ($rows.Count -ne 3) { $failed += "rows: $($rows.Count), expected 3" }
         if (@($rows | Where-Object { [double]$_.working_set_mb -le 0 }).Count -gt 0) { $failed += 'working set must be > 0' }
+        $num = 0.0
+        if (@($rows | Where-Object { -not [double]::TryParse($_.cpu_percent, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$num) }).Count -gt 0) { $failed += 'cpu_percent must be numeric for an own process' }
+        if (@($rows | Where-Object { [double]::TryParse($_.cpu_percent, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$num) -and $num -gt 0 }).Count -eq 0) { $failed += 'cpu_percent never above 0 while busy' }
     }
     $summary = Join-Path $dir 'self.summary.txt'
     if (-not (Test-Path $summary)) { $failed += 'summary not written' }
