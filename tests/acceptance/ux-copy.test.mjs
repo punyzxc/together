@@ -20,7 +20,12 @@ function parseStrings(doc, source) {
   for (const line of tableRows(doc)) {
     const c = cells(line);
     const m = /^`([^`]+)`$/.exec(c[0]);
-    if (!m || !KEY.test(m[1])) continue;
+    if (!m || !KEY.test(m[1])) {
+      // A row that looks like a string (4 cells, a known kind) but has a malformed key must not escape the checks.
+      const looksLikeString = c.length === 4 && /^(button|badge|menu|label|title|body)$/.test(c[1]);
+      assert.ok(!looksLikeString, `${source}: malformed key in row: ${c[0]}`);
+      continue;
+    }
     assert.equal(c.length, 4, `${source}: row for ${m[1]} must have 4 cells: key, kind, ru, en`);
     out.push({ key: m[1], kind: c[1], ru: c[2], en: c[3], source });
   }
@@ -110,6 +115,12 @@ test('keys are unique across both docs', () => {
     assert.ok(!seen.has(s.key), `duplicate key ${s.key} in ${s.source} and ${seen.get(s.key)}`);
     seen.set(s.key, s.source);
   }
+});
+
+test('no key is both a string and a prefix of other keys (nested i18n resources)', () => {
+  const keys = new Set(all.map((s) => s.key));
+  const clashes = [...keys].filter((k) => [...keys].some((o) => o.startsWith(`${k}.`)));
+  assert.deepEqual(clashes, []);
 });
 
 test('every key has a known kind and non-empty ru and en text', () => {

@@ -17,7 +17,7 @@
 
 ## Формат строки
 
-Каждая строка — ряд таблицы: `| \`ключ\` | вид | ru | en |`. Ключи на английском, точки разделяют экран, блок и элемент. В тексте нет символа `|`. Длина считается в символах Unicode после подстановки самого длинного значения плейсхолдера. Проверка: `node --test tests/acceptance/ux-copy.test.mjs`.
+Каждая строка — ряд таблицы: `| \`ключ\` | вид | ru | en |`. Ключи на английском, точки разделяют экран, блок и элемент. Ключ не бывает одновременно строкой и префиксом других ключей (для вложенных ресурсов i18n, #28): у группы строка называется `.title`, `.label` или `.desc`. В тексте нет символа `|`. Длина считается в символах Unicode после подстановки самого длинного значения плейсхолдера. Проверка: `node --test tests/acceptance/ux-copy.test.mjs`.
 
 ### Бюджет длины
 
@@ -92,7 +92,7 @@
 
 ## Первый запуск
 
-Показывается при первом запуске и из «Как это работает». Пять шагов, любой можно пропустить.
+Показывается при первом запуске и из «Как это работает». Экран приветствия и пять шагов (`{total}` = 5, приветствие не считается); любой шаг можно пропустить. Шаги — предложение этого документа: в design/v2 их нет.
 
 | ключ | вид | ru | en |
 |---|---|---|---|
@@ -171,6 +171,9 @@
 | `sources.refresh` | button | Обновить список | Refresh list |
 | `sources.pick_other` | button | Выбрать другое окно… | Choose another window… |
 | `sources.privacy` | body | Захватывается только выбранное окно. Кадры не сохраняются и не отправляются. | Only the window you choose is captured. Frames are not saved or sent anywhere. |
+| `sources.app.discord` | label | Discord | Discord |
+| `sources.app.telegram` | label | Telegram | Telegram |
+| `sources.app.browser` | label | Браузер | Browser |
 | `sources.item.call` | label | {app} — звонок | {app} call |
 | `sources.item.no_call` | label | Главное окно, звонка нет | Main window, no call |
 | `sources.item.unsupported` | label | Пока не поддерживается | Not supported yet |
@@ -293,16 +296,16 @@
 | `settings.cards.title` | title | Карточки | Cards |
 | `settings.cards.topmost` | label | Поверх всех окон | Always on top |
 | `settings.cards.clickthrough` | label | Пропускать клики | Let clicks through |
-| `settings.cards.hover_toolbar` | label | Панель при наведении | Toolbar on hover |
+| `settings.cards.hover_toolbar.label` | label | Панель при наведении | Toolbar on hover |
 | `settings.cards.hover_toolbar.desc` | body | Переместить, закрепить, оформление. | Move, pin, appearance. |
-| `settings.cards.pause_minimized` | label | Пауза при свёрнутом звонке | Pause when the call is minimized |
+| `settings.cards.pause_minimized.label` | label | Пауза при свёрнутом звонке | Pause when the call is minimized |
 | `settings.cards.pause_minimized.desc` | body | Показывать «Пауза», а не последний кадр. | Show Paused instead of the last frame. |
 | `settings.performance.title` | title | Производительность | Performance |
-| `settings.performance.eco` | label | Эко | Eco |
+| `settings.performance.eco.label` | label | Эко | Eco |
 | `settings.performance.eco.desc` | body | 15 кадров/с — меньше всего нагрузки. | 15 frames per second, the lightest load. |
-| `settings.performance.balance` | label | Баланс | Balanced |
+| `settings.performance.balance.label` | label | Баланс | Balanced |
 | `settings.performance.balance.desc` | body | 30 кадров/с — подходит почти всегда. | 30 frames per second, right for most cases. |
-| `settings.performance.quality` | label | Качество | Quality |
+| `settings.performance.quality.label` | label | Качество | Quality |
 | `settings.performance.quality.desc` | body | До 60 кадров/с — плавнее, но выше нагрузка. | Up to 60 frames per second, smoother but heavier. |
 | `settings.hotkeys.title` | title | Горячие клавиши | Keyboard shortcuts |
 | `settings.hotkeys.clickthrough` | label | Пропускать клики: вкл. и выкл. | Let clicks through on or off |
@@ -324,7 +327,7 @@
 | `settings.privacy.storage` | body | Настройки хранятся на этом компьютере, в папке %APPDATA%\Together. | Settings stay on this computer, in the %APPDATA%\Together folder. |
 | `settings.diagnostics.title` | title | Диагностика | Diagnostics |
 | `settings.diagnostics.overlay` | label | Показывать частоту кадров и нагрузку | Show frame rate and load |
-| `settings.diagnostics.log` | label | Журнал работы | Activity log |
+| `settings.diagnostics.log.label` | label | Журнал работы | Activity log |
 | `settings.diagnostics.log.desc` | body | Без заголовков окон и личных данных. | No window titles or personal data. |
 | `settings.diagnostics.open_folder` | button | Открыть папку | Open folder |
 
@@ -353,8 +356,8 @@ Slint распространяется по Royalty-free License 2.0: в окн�
 | ключ | вид | ru | en |
 |---|---|---|---|
 | `card.toolbar.move` | menu | Переместить | Move |
-| `card.toolbar.pin` | menu | Закрепить | Pin |
-| `card.toolbar.unpin` | menu | Открепить | Unpin |
+| `card.toolbar.pin` | menu | Закрепить на месте | Lock in place |
+| `card.toolbar.unpin` | menu | Открепить | Unlock |
 | `card.toolbar.appearance` | menu | Оформление | Appearance |
 | `card.toolbar.more` | menu | Ещё | More |
 
@@ -362,16 +365,16 @@ Slint распространяется по Royalty-free License 2.0: в окн�
 
 | ключ | вид | ru | en |
 |---|---|---|---|
-| `card.menu.size` | menu | Размер | Size |
+| `card.menu.size.title` | menu | Размер | Size |
 | `card.menu.size.small` | menu | Маленький | Small |
 | `card.menu.size.medium` | menu | Средний | Medium |
 | `card.menu.size.large` | menu | Большой | Large |
 | `card.menu.size.original` | menu | Как в звонке | Same as in the call |
 | `card.menu.shape` | menu | Форма | Shape |
 | `card.menu.frame` | menu | Рамка | Frame |
-| `card.menu.opacity` | menu | Прозрачность | Opacity |
+| `card.menu.opacity.title` | menu | Прозрачность | Opacity |
 | `card.menu.opacity.value` | menu | {percent}% | {percent}% |
-| `card.menu.position` | menu | Положение и масштаб | Position and zoom |
+| `card.menu.position.title` | menu | Положение и масштаб | Position and zoom |
 | `card.menu.position.top_left` | menu | В левый верхний угол | Top left corner |
 | `card.menu.position.top_right` | menu | В правый верхний угол | Top right corner |
 | `card.menu.position.bottom_left` | menu | В левый нижний угол | Bottom left corner |
@@ -382,8 +385,8 @@ Slint распространяется по Royalty-free License 2.0: в окн�
 | `card.menu.zoom.reset` | menu | Сбросить масштаб | Reset zoom |
 | `card.menu.behaviour` | menu | Поведение | Behavior |
 | `card.menu.topmost` | menu | Поверх всех окон | Always on top |
-| `card.menu.clickthrough` | menu | Пропускать клики | Let clicks through |
 | `card.menu.lock` | menu | Закрепить на месте | Lock in place |
+| `card.menu.clickthrough` | menu | Пропускать клики | Let clicks through |
 | `card.menu.hide` | menu | Скрыть карточку | Hide card |
 | `card.menu.remove` | menu | Убрать карточку | Remove card |
 | `card.remove.title` | title | Убрать карточку? | Remove this card? |
@@ -406,7 +409,7 @@ Slint распространяется по Royalty-free License 2.0: в окн�
 
 | ключ | вид | ru | en |
 |---|---|---|---|
-| `tray.tooltip` | menu | Together | Together |
+| `tray.tooltip.idle` | menu | Together | Together |
 | `tray.tooltip.live` | menu | Together — идёт показ | Together: live |
 | `tray.tooltip.paused` | menu | Together — на паузе | Together: paused |
 | `tray.open` | menu | Открыть Together | Open Together |
@@ -423,5 +426,7 @@ Slint распространяется по Royalty-free License 2.0: в окн�
 | пункт трея | «Пропускать клики», «Показать или скрыть карточки» | PR #60: «Сквозные клики», «Показать/скрыть карточки» | ключи `tray.clickthrough`, `tray.cards` — формулировки макета, без жаргона |
 | кнопка при свёрнутом окне | «Восстановить окно» | #25: «Развернуть окно звонка» | `home.action.restore_window` — «Восстановить окно» (короче, совпадает с PRODUCT.md) |
 | уровень производительности | «Баланс» | — | en `Balanced` |
+| кнопка «Закрепить» на панели карточки | иконка pin, состояние «включено» | #22: смысл не описан | «Закрепить на месте» — карточку нельзя случайно сдвинуть; «Поверх всех окон» — отдельный пункт меню. Открытый вопрос к #22 |
+| пункт трея «Выход» | — | PR #60: «Выход» | оставить «Выход» (как в меню Windows), en `Exit` |
 | диагностика | «Показывать FPS и нагрузку» | — | «Показывать частоту кадров и нагрузку»: без аббревиатуры |
 | сводка на Главной | «Найдено областей: 2 · уверенность низкая» | — | «Областей: {count} · уверенность низкая»: полная фраза длиннее 40 символов при двузначном числе |
