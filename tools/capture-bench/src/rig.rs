@@ -26,8 +26,22 @@ pub struct Source {
 
 impl Source {
     pub fn spawn(job: &KillJob, x: i32, y: i32, w: i32, h: i32, solid: Option<u32>) -> Res<Source> {
+        Source::spawn_exe(&std::env::current_exe()?, job, x, y, w, h, solid)
+    }
+
+    /// Like [`Source::spawn`], but runs the `source` subcommand of another executable (the
+    /// `capture-bench` binary), so integration tests can host a source too.
+    pub fn spawn_exe(
+        exe: &std::path::Path,
+        job: &KillJob,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        solid: Option<u32>,
+    ) -> Res<Source> {
         let gdi = std::env::var_os("BENCH_GDI").is_some();
-        let mut cmd = Command::new(std::env::current_exe()?);
+        let mut cmd = Command::new(exe);
         cmd.args([
             "source",
             "--x",
