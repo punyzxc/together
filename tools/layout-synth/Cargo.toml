@@ -1,0 +1,9 @@
+[package]
+name = "layout-synth"
+version = "0.1.0"
+edition = "2021"
+[workspace]
+[dependencies]
+png = "0.17.16"
+[dev-dependencies]
+serde_json = "1"

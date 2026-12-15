@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "type": "preset.share",
+  "sender": 1,
+  "seq": 3,
+  "preset": {
+    "version": 1,
+    "shape": "rounded",
+    "frame": "thin",
+    "border_color": "#FF80AB",
+    "border_width": 2,
+    "radius": 16,
+    "padding": 4,
+    "decor_opacity": 1,
+    "decor_scale": 1,
+    "shadow": true,
+    "filter": "warm",
+    "intensity": 0.5,
+    "preset_id": null
+  }
+}
