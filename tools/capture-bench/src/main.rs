@@ -34,6 +34,18 @@ fn main() {
             });
             std::process::exit(code);
         }
+        Some("adapters") => {
+            match capture_bench::adapters::collect() {
+                Ok(r) => print!("{}", capture_bench::adapters::format_report(&r)),
+                Err(e) => {
+                    eprintln!("ERROR: {e}");
+                    std::process::exit(1);
+                }
+            }
+            if let Some(secs) = arg(&args, "--watch").and_then(|v| v.parse::<u64>().ok()) {
+                print!("{}", capture_bench::adapters::watch(secs));
+            }
+        }
         Some("run") => {
             // SAFETY: process-wide DPI mode set before any window exists.
             unsafe {
@@ -57,7 +69,7 @@ fn main() {
             }
         }
         _ => {
-            eprintln!("usage: capture-bench run [--metrics-secs N]");
+            eprintln!("usage: capture-bench run [--metrics-secs N] | adapters [--watch SECS]");
             std::process::exit(64);
         }
     }
