@@ -7,18 +7,32 @@
 | Вариант | Данные и ограничение |
 | --- | --- |
 | Полные статические Regular и Bold из архива проекта | Измерены размеры файлов 411 640 и 420 428 байт, вместе 832 068 байт, примерно 0,79 MiB. Это файлы, не прирост EXE. |
-| Три статических 400/500/600 | Ориентир около 1,2 MiB, вычислен как три раза по 411 640 байт. Medium и SemiBold не измерены, итог зависит от версии и упаковки. |
-| Latin + Cyrillic subset трёх весов | TTF и EXE не измерены. Для масштаба опубликованные WOFF2 одного веса 400 имеют Latin 23 664 и Cyrillic 7 712 байт, вместе 31 376 байт. Умножение на три даёт 94 128 байт как грубый ориентир при одинаковом размере весов, не измерение остальных весов. Это web-формат, не готовый TTF для Slint и не размер EXE. [Метаданные версии 5.2.8](https://unpkg.com/@fontsource/inter@5.2.8/files/?meta). |
+| Три статических 400/500/600 | Regular 411 640, Medium 417 300, SemiBold 419 744 байт; всего 1 248 684 байта. |
+| Latin + Cyrillic subset трёх весов | TTF: Regular 120 424, Medium 122 068, SemiBold 122 840 байт; всего 365 332 байта. Это файлы, не размер EXE. |
 | Один variable | Upright TTF 876 576 байт, около 0,84 MiB, по метаданным [фиксированной версии Google Fonts](https://api.github.com/repos/google/fonts/git/blobs/047c92f6e2212473dc436020afed689527076d44). Это размер файла, не EXE. Проверить ось веса и совместимость до выбора. |
 | Только Segoe UI Variable | 0 байт шрифтов в поставке приложения, при условии доступности системного шрифта. Это изменяет дизайн и требует проверки fallback и лицензии распространения, системный файл не копировать. |
 
+Измерение выполнено на файлах `design/system/mockup/fonts/Inter-{Regular,Medium,SemiBold}.ttf` из репозитория, fontTools 4.69.1. Повторение в PowerShell из корня репозитория, в отдельном временном каталоге:
+
+```powershell
+$d = Join-Path $env:TEMP ("r22-" + [guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory $d | Out-Null
+python -m venv "$d/venv"
+& "$d/venv/Scripts/python.exe" -m pip install fonttools==4.69.1
+foreach ($w in @('Regular','Medium','SemiBold')) {
+  & "$d/venv/Scripts/pyftsubset.exe" "design/system/mockup/fonts/Inter-$w.ttf" "--output-file=$d/Inter-$w.ttf" '--unicodes=U+0000-024F,U+0400-052F,U+1C80-1C8F,U+2DE0-2DFF,U+A640-A69F,U+1E030-1E08F'
+}
+Get-Item "$d/*.ttf" | Select-Object Name,Length
+```
+
+Диапазоны охватывают базовую и расширенную латиницу и кириллицу, но команда сохраняет только имеющиеся в исходном шрифте glyphs; наличие всех символов диапазонов не проверено. Пунктуация за пределами диапазонов, комбинируемые знаки, emoji и произвольный ввод могут отсутствовать. Это экспериментальный subset, для поставки нужен аудит строк и fallback.
 Inter распространяется под [SIL OFL 1.1](https://github.com/rsms/inter/blob/master/LICENSE.txt). При поставке сохранить copyright и текст лицензии вместе с приложением, не продавать шрифт отдельно, соблюдать OFL для изменённого subset и проверить наличие reserved font name в конкретной лицензии перед переименованием. Лицензия шрифта не распространяется на исходный код приложения. Зафиксировать версию и источник файлов. [Автор Inter](https://github.com/rsms/inter/blob/master/README.md).
 
 ## Slint и fallback
 
-[Импорт TTF в Slint](https://docs.slint.dev/latest/docs/slint/guide/development/fonts/) регистрирует семейство и включает ресурс. В PR #104 `app/Cargo.toml` закрепляет Slint 1.19.1, `default-features = false`, `backend-winit` и `renderer-software`, а не Skia. Отдельный `software-renderer-systemfonts` в явном списке не указан. Его фактическую активацию транзитивными features проверить через `cargo tree -e features`, не обещать доступ к Segoe или emoji до проверки. [Исходник PR](https://github.com/punyzxc/together/pull/104/files), [Slint о системных шрифтах](https://docs.slint.dev/latest/docs/slint/guide/development/fonts/). Skia и software имеют разные реализации, их внешний вид и размер нельзя считать одинаковыми. Документация указывает, что software renderer на OS использует системные шрифты при включённой соответствующей feature.
+[Импорт TTF в Slint](https://docs.slint.dev/latest/docs/slint/guide/development/fonts/) регистрирует семейство и включает ресурс. В ещё не слитом PR #104 `app/Cargo.toml` закрепляет Slint 1.19.1, `default-features = false`, `backend-winit` и `renderer-software`, а не Skia. Отдельный `software-renderer-systemfonts` в явном списке не указан. Его фактическую активацию транзитивными features проверить через `cargo tree -e features`, не обещать доступ к Segoe или emoji до проверки. [Исходник PR](https://github.com/punyzxc/together/pull/104/files), [Slint о системных шрифтах](https://docs.slint.dev/latest/docs/slint/guide/development/fonts/). Skia и software имеют разные реализации, их внешний вид и размер нельзя считать одинаковыми. Документация указывает, что software renderer на OS использует системные шрифты при включённой соответствующей feature.
 
-Inter должен содержать кириллицу для русского интерфейса. При отсутствующем glyph предпочтителен системный Segoe UI Variable для текста и системный emoji font для введённых имён, но реальный порядок fallback и цветные emoji в этой сборке не проверены. Не предполагать поддержку emoji только из наличия Windows. Проверить отображение русских букв, комбинированных символов и emoji, включая ZWJ, с отсутствующим системным fallback. При недоступности показать читаемый заместитель, не удалять пользовательский текст.
+Inter должен содержать кириллицу для русского интерфейса. Фактический порядок fallback на Windows для этой конфигурации неизвестен; проверить его отдельным off-screen экспериментом с отсутствующим glyph и включённой/выключенной feature. При отсутствующем glyph предпочтителен системный Segoe UI Variable для текста и системный emoji font для введённых имён, но реальный порядок fallback и цветные emoji в этой сборке не проверены. Не предполагать поддержку emoji только из наличия Windows. Проверить отображение русских букв, комбинированных символов и emoji, включая ZWJ, с отсутствующим системным fallback. При недоступности показать читаемый заместитель, не удалять пользовательский текст.
 
 Для FPS и CPU нужны tabular numerals. Проверить доступность OpenType `tnum` в выбранном renderer и Slint API, иначе использовать числовую колонку фиксированной ширины или отдельный шрифт с табличными цифрами. Нельзя утверждать, что `tnum` включается автоматически.
 
