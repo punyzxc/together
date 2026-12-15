@@ -1,20 +1,32 @@
-//! `capture-bench adapters`: a privacy-safe report of DXGI adapters, their outputs and the
-//! adapter Together's capture device lands on. Prints LUIDs, vendor ids, VRAM and desktop
-//! rects only: never adapter names, monitor device names, user names or window titles.
+//! `capture-bench adapters`: a privacy-safe report of DXGI adapters, their outputs, the adapter
+//! Together's capture device lands on, and which adapters `dwm.exe` and chosen pids use.
+//!
+//! Per-process adapters come from the public PDH "GPU Engine" counter object: only instance
+//! NAMES are read (`pid_N_luid_0xH_0xL_phys_P_eng_E_engtype_T`), never counter values.
+//! The report prints LUIDs, vendor ids, VRAM, desktop rects, "dwm"/"pid N" and engine types.
+//! It never prints adapter names, monitor device names, other process names or window titles.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::time::Duration;
 use together_capture::GpuDevice;
-use windows::core::Interface;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
+use windows::core::{w, Interface, PCWSTR, PWSTR};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, IDXGIAdapter1, IDXGIDevice, IDXGIFactory1, IDXGIFactory7,
     DXGI_ADAPTER_FLAG_SOFTWARE,
 };
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
+use windows::Win32::System::Performance::{PdhEnumObjectItemsW, PDH_MORE_DATA, PERF_DETAIL_WIZARD};
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 
+/// Upper bound for `--watch`.
+pub const WATCH_MAX_SECS: u64 = 3600;
+
 /// An adapter LUID.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Luid {
     pub high: i32,
     pub low: u32,
@@ -36,6 +48,32 @@ pub struct AdapterInfo {
     pub dedicated_vram_bytes: u64,
     pub software: bool,
     pub outputs: Vec<DesktopRect>,
+    /// `GetDesc1` failed for this adapter; the other fields are placeholders.
+    pub unreadable: bool,
+}
+
+/// One parsed "GPU Engine" instance name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EngineInstance {
+    pub pid: u32,
+    pub luid: Luid,
+    pub engtype: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct EngineUse {
+    pub luid: Luid,
+    pub engtype: String,
+}
+
+/// GPU usage of one process: `dwm` or a user-given pid.
+#[derive(Debug, Clone)]
+pub struct ProcessGpu {
+    /// "dwm" or "pid N". Never a process name.
+    pub label: String,
+    /// `None` when the process was not found (only possible for dwm).
+    pub pid: Option<u32>,
+    pub engines: Vec<EngineUse>,
 }
 
 #[derive(Debug, Clone)]
@@ -45,10 +83,183 @@ pub struct AdapterReport {
     pub chosen: Option<Luid>,
     /// Whether `IDXGIFactory7` (needed for `RegisterAdaptersChangedEvent`) is available.
     pub factory7_available: bool,
+    /// Set when the PDH "GPU Engine" object could not be enumerated.
+    pub pdh_error: Option<String>,
+    pub processes: Vec<ProcessGpu>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    Yes,
+    No,
+    Unknown,
+}
+
+impl Verdict {
+    fn as_str(self) -> &'static str {
+        match self {
+            Verdict::Yes => "yes",
+            Verdict::No => "no",
+            Verdict::Unknown => "unknown",
+        }
+    }
+}
+
+/// LUID in the format of the GPU Engine counters: `0xHHHHHHHH_0xLLLLLLLL`.
 pub fn format_luid(l: Luid) -> String {
-    format!("{:x}:{:x}", l.high, l.low)
+    format!("0x{:08X}_0x{:08X}", l.high as u32, l.low)
+}
+
+/// Whether a process sits on the chosen adapter. Engines on `software` adapters (WARP) are
+/// ignored, since DWM and others touch them without rendering there. `Unknown` without a
+/// chosen adapter or without hardware engine activity; `Yes` only when every hardware
+/// adapter the process uses is the chosen one.
+pub fn same_gpu(chosen: Option<Luid>, used: &[EngineUse], software: &[Luid]) -> Verdict {
+    let Some(c) = chosen else {
+        return Verdict::Unknown;
+    };
+    let hw: Vec<&EngineUse> = used
+        .iter()
+        .filter(|e| !software.contains(&e.luid))
+        .collect();
+    if hw.is_empty() {
+        return Verdict::Unknown;
+    }
+    if hw.iter().all(|e| e.luid == c) {
+        Verdict::Yes
+    } else {
+        Verdict::No
+    }
+}
+
+/// Parses `pid_N_luid_0xH_0xL_phys_P_eng_E_engtype_T`.
+pub fn parse_engine_instance(s: &str) -> Option<EngineInstance> {
+    let rest = s.strip_prefix("pid_")?;
+    let (pid, rest) = rest.split_once("_luid_0x")?;
+    let (hi, rest) = rest.split_once("_0x")?;
+    let (lo, rest) = rest.split_once('_')?;
+    let (_, engtype) = rest.split_once("engtype_")?;
+    if engtype.is_empty() || pid.is_empty() || hi.is_empty() || lo.is_empty() {
+        return None;
+    }
+    Some(EngineInstance {
+        pid: pid.parse().ok()?,
+        luid: Luid {
+            high: u32::from_str_radix(hi, 16).ok()? as i32,
+            low: u32::from_str_radix(lo, 16).ok()?,
+        },
+        engtype: engtype.to_string(),
+    })
+}
+
+/// Distinct (luid, engine type) pairs of `pid`, sorted.
+pub fn engines_for_pid(instances: &[EngineInstance], pid: u32) -> Vec<EngineUse> {
+    instances
+        .iter()
+        .filter(|i| i.pid == pid)
+        .map(|i| EngineUse {
+            luid: i.luid,
+            engtype: i.engtype.clone(),
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+/// Builds the per-process section (dwm first, then the given pids). Pure.
+pub fn build_processes(
+    dwm_pid: Option<u32>,
+    pids: &[u32],
+    instances: &[EngineInstance],
+) -> Vec<ProcessGpu> {
+    let mut v = vec![ProcessGpu {
+        label: "dwm".into(),
+        pid: dwm_pid,
+        engines: dwm_pid
+            .map(|p| engines_for_pid(instances, p))
+            .unwrap_or_default(),
+    }];
+    for &p in pids {
+        v.push(ProcessGpu {
+            label: format!("pid {p}"),
+            pid: Some(p),
+            engines: engines_for_pid(instances, p),
+        });
+    }
+    v
+}
+
+/// `--watch` value after validation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WatchArg {
+    pub requested: u64,
+    pub effective: u64,
+}
+
+fn values_of<'a>(args: &'a [String], key: &str) -> Result<Vec<&'a str>, String> {
+    let mut out = Vec::new();
+    for (i, a) in args.iter().enumerate() {
+        if a == key {
+            match args.get(i + 1) {
+                Some(v) if !v.starts_with("--") => out.push(v.as_str()),
+                _ => return Err(format!("{key} needs a value")),
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Parses `--watch <secs>`; values above [`WATCH_MAX_SECS`] are clamped.
+pub fn parse_watch(args: &[String]) -> Result<Option<WatchArg>, String> {
+    let vals = values_of(args, "--watch")?;
+    match vals.as_slice() {
+        [] => Ok(None),
+        [v] => {
+            let requested: u64 = v
+                .parse()
+                .map_err(|_| format!("--watch: '{v}' is not a whole number of seconds"))?;
+            Ok(Some(WatchArg {
+                requested,
+                effective: requested.min(WATCH_MAX_SECS),
+            }))
+        }
+        _ => Err("--watch given more than once".into()),
+    }
+}
+
+/// Parses every `--pid <N>`.
+pub fn parse_pids(args: &[String]) -> Result<Vec<u32>, String> {
+    values_of(args, "--pid")?
+        .into_iter()
+        .map(|v| {
+            v.parse::<u32>()
+                .map_err(|_| format!("--pid: '{v}' is not a valid process id"))
+        })
+        .collect()
+}
+
+/// One line telling what `--watch` will do (shows the effective, clamped value).
+pub fn watch_header(w: WatchArg) -> String {
+    if w.requested != w.effective {
+        format!(
+            "watch: requested {} s, clamped to {} s; waiting for an adapter change\n",
+            w.requested, w.effective
+        )
+    } else {
+        format!(
+            "watch: waiting up to {} s for an adapter change\n",
+            w.effective
+        )
+    }
+}
+
+fn engtypes(engines: &[EngineUse], luid: Luid) -> String {
+    let set: BTreeSet<&str> = engines
+        .iter()
+        .filter(|e| e.luid == luid)
+        .map(|e| e.engtype.as_str())
+        .collect();
+    set.into_iter().collect::<Vec<_>>().join(",")
 }
 
 /// Pure formatter: no GPU access, no names.
@@ -56,12 +267,16 @@ pub fn format_report(r: &AdapterReport) -> String {
     let mut s = String::new();
     let _ = writeln!(s, "DXGI adapters: {}", r.adapters.len());
     for (i, a) in r.adapters.iter().enumerate() {
+        if a.unreadable {
+            let _ = writeln!(s, "adapter {i}: unreadable (GetDesc1 failed)");
+            continue;
+        }
         let mut tags = String::new();
         if a.software {
             tags.push_str(" [software]");
         }
         if r.chosen == Some(a.luid) {
-            tags.push_str(" [CHOSEN: Together capture device]");
+            tags.push_str(" [CHOSEN: capture-bench default device]");
         }
         let _ = writeln!(
             s,
@@ -94,6 +309,57 @@ pub fn format_report(r: &AdapterReport) -> String {
             let _ = writeln!(s, "Together capture device: could not be created");
         }
     }
+    if let Some(e) = &r.pdh_error {
+        let _ = writeln!(
+            s,
+            "GPU Engine counters unavailable ({e}): per-process adapters are unknown."
+        );
+    }
+    for p in &r.processes {
+        if r.pdh_error.is_some() {
+            let _ = writeln!(s, "{}: unknown (counters unavailable)", p.label);
+        } else if p.pid.is_none() {
+            let _ = writeln!(s, "{}: process not found", p.label);
+        } else if p.engines.is_empty() {
+            let _ = writeln!(
+                s,
+                "no GPU engine activity seen for {} (it may not be rendering right now)",
+                p.label
+            );
+        } else {
+            let luids: BTreeSet<Luid> = p.engines.iter().map(|e| e.luid).collect();
+            for l in luids {
+                let _ = writeln!(
+                    s,
+                    "{}: luid={} engines={}",
+                    p.label,
+                    format_luid(l),
+                    engtypes(&p.engines, l)
+                );
+            }
+        }
+    }
+    if !r.processes.is_empty() {
+        let software: Vec<Luid> = r
+            .adapters
+            .iter()
+            .filter(|a| a.software && !a.unreadable)
+            .map(|a| a.luid)
+            .collect();
+        let parts: Vec<String> = r
+            .processes
+            .iter()
+            .map(|p| {
+                let v = if r.pdh_error.is_some() {
+                    Verdict::Unknown
+                } else {
+                    same_gpu(r.chosen, &p.engines, &software)
+                };
+                format!("{}={}", p.label, v.as_str())
+            })
+            .collect();
+        let _ = writeln!(s, "same GPU: {}", parts.join(" "));
+    }
     if r.factory7_available {
         let _ = writeln!(
             s,
@@ -109,24 +375,37 @@ pub fn format_report(r: &AdapterReport) -> String {
     }
     let _ = writeln!(
         s,
-        "Note: the call app's and DWM's adapters cannot be read without injecting into other \
-         processes, which Together never does. DWM composes each monitor on the adapter that \
-         owns that output; infer from the output rects above."
+        "Note: per-process adapters come from the public GPU Engine perf counters (instance \
+         names only, no injection). \"same GPU\" compares them with the adapter marked CHOSEN, which \
+         is capture-bench's default device; together.exe may get another one via Windows \
+         per-app GPU preference. DWM composes each monitor on the adapter that owns its output."
     );
     s
 }
 
-/// Enumerates adapters and creates Together's real capture device to learn its LUID.
-pub fn collect() -> Result<AdapterReport, String> {
-    // SAFETY: plain DXGI factory creation and enumeration on live COM objects.
-    unsafe {
+/// Enumerates adapters, creates the default capture device to learn its LUID, and reads
+/// per-process GPU Engine instances for dwm and `pids`.
+pub fn collect(pids: &[u32]) -> Result<AdapterReport, String> {
+    // SAFETY: DXGI factory creation and enumeration; every COM object used below is owned by
+    // this scope and the out-parameters are written by DXGI before being read.
+    let (adapters, factory7_available) = unsafe {
         let factory: IDXGIFactory1 = CreateDXGIFactory1().map_err(|e| e.to_string())?;
         let factory7_available = factory.cast::<IDXGIFactory7>().is_ok();
         let mut adapters = Vec::new();
         let mut i = 0;
         while let Ok(adapter) = factory.EnumAdapters1(i) {
             i += 1;
-            let desc = adapter.GetDesc1().map_err(|e| e.to_string())?;
+            let Ok(desc) = adapter.GetDesc1() else {
+                adapters.push(AdapterInfo {
+                    luid: Luid { high: 0, low: 0 },
+                    vendor_id: 0,
+                    dedicated_vram_bytes: 0,
+                    software: false,
+                    outputs: Vec::new(),
+                    unreadable: true,
+                });
+                continue;
+            };
             let mut outputs = Vec::new();
             let mut j = 0;
             while let Ok(out) = adapter.EnumOutputs(j) {
@@ -150,21 +429,36 @@ pub fn collect() -> Result<AdapterReport, String> {
                 dedicated_vram_bytes: desc.DedicatedVideoMemory as u64,
                 software: desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0,
                 outputs,
+                unreadable: false,
             });
         }
-        let chosen = chosen_luid();
-        Ok(AdapterReport {
-            adapters,
-            chosen,
-            factory7_available,
-        })
-    }
+        (adapters, factory7_available)
+    };
+    let chosen = chosen_luid();
+    let (instances, pdh_error) = match enumerate_engine_instances() {
+        Ok(names) => (
+            names
+                .iter()
+                .filter_map(|n| parse_engine_instance(n))
+                .collect::<Vec<_>>(),
+            None,
+        ),
+        Err(e) => (Vec::new(), Some(e)),
+    };
+    let processes = build_processes(find_pid_by_exe("dwm.exe"), pids, &instances);
+    Ok(AdapterReport {
+        adapters,
+        chosen,
+        factory7_available,
+        pdh_error,
+        processes,
+    })
 }
 
 fn chosen_luid() -> Option<Luid> {
     let gpu = GpuDevice::new().ok()?;
     let dxgi: IDXGIDevice = gpu.device().cast().ok()?;
-    // SAFETY: live COM objects.
+    // SAFETY: `dxgi` is a live device; GetAdapter returns an owned adapter interface.
     unsafe {
         let adapter: IDXGIAdapter1 = dxgi.GetAdapter().ok()?.cast().ok()?;
         let d = adapter.GetDesc1().ok()?;
@@ -175,38 +469,122 @@ fn chosen_luid() -> Option<Luid> {
     }
 }
 
+/// Lists the instance names of the PDH "GPU Engine" object (names only, no counter values).
+pub fn enumerate_engine_instances() -> Result<Vec<String>, String> {
+    let mut counters_len = 0u32;
+    let mut inst_len = 0u32;
+    // SAFETY: PdhEnumObjectItemsW is called with either null/zero-length buffers (size query)
+    // or buffers whose lengths are passed alongside them; the buffers outlive each call.
+    unsafe {
+        let st = PdhEnumObjectItemsW(
+            PCWSTR::null(),
+            PCWSTR::null(),
+            w!("GPU Engine"),
+            None,
+            &mut counters_len,
+            None,
+            &mut inst_len,
+            PERF_DETAIL_WIZARD,
+            0,
+        );
+        if st != PDH_MORE_DATA && st != 0 {
+            return Err(format!("PDH error 0x{st:08X}"));
+        }
+        for _ in 0..5 {
+            let mut counters = vec![0u16; counters_len as usize + 16];
+            let mut insts = vec![0u16; inst_len as usize + 4096];
+            let mut cl = counters.len() as u32;
+            let mut il = insts.len() as u32;
+            let st = PdhEnumObjectItemsW(
+                PCWSTR::null(),
+                PCWSTR::null(),
+                w!("GPU Engine"),
+                Some(PWSTR(counters.as_mut_ptr())),
+                &mut cl,
+                Some(PWSTR(insts.as_mut_ptr())),
+                &mut il,
+                PERF_DETAIL_WIZARD,
+                0,
+            );
+            if st == 0 {
+                let used = (il as usize).min(insts.len());
+                return Ok(insts[..used]
+                    .split(|&c| c == 0)
+                    .filter(|p| !p.is_empty())
+                    .map(String::from_utf16_lossy)
+                    .collect());
+            }
+            if st != PDH_MORE_DATA {
+                return Err(format!("PDH error 0x{st:08X}"));
+            }
+            // The instance set grew between calls: retry with the new size.
+            counters_len = cl;
+            inst_len = il.saturating_add(il / 4);
+        }
+    }
+    Err("PDH instance list kept changing".into())
+}
+
+/// Pid of the first process whose executable FILE NAME equals `exe` (case-insensitive).
+/// No other process name is kept or printed.
+pub fn find_pid_by_exe(exe: &str) -> Option<u32> {
+    // SAFETY: snapshot handle is created, iterated with a correctly sized entry and closed here.
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+        let mut e = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut found = None;
+        if Process32FirstW(snap, &mut e).is_ok() {
+            loop {
+                let n = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(260);
+                if String::from_utf16_lossy(&e.szExeFile[..n]).eq_ignore_ascii_case(exe) {
+                    found = Some(e.th32ProcessID);
+                    break;
+                }
+                if Process32NextW(snap, &mut e).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+        found
+    }
+}
+
 /// Registers `RegisterAdaptersChangedEvent` and waits (event handle, no polling) up to `secs`.
-pub fn watch(secs: u64) -> String {
+/// Returns the result line, or an error when the wait itself failed.
+pub fn watch(secs: u64) -> Result<String, String> {
     // SAFETY: event handle and factory are created, used and released in this function.
     unsafe {
-        let factory: IDXGIFactory1 = match CreateDXGIFactory1() {
-            Ok(f) => f,
-            Err(e) => return format!("watch: cannot create DXGI factory: {e}\n"),
-        };
+        let factory: IDXGIFactory1 =
+            CreateDXGIFactory1().map_err(|e| format!("watch: cannot create DXGI factory: {e}"))?;
         let Ok(f7) = factory.cast::<IDXGIFactory7>() else {
-            return "watch: IDXGIFactory7 unavailable, nothing to register\n".into();
+            return Ok("watch: IDXGIFactory7 unavailable, nothing to register\n".into());
         };
-        let event: HANDLE = match CreateEventW(None, false, false, None) {
-            Ok(h) => h,
-            Err(e) => return format!("watch: cannot create event: {e}\n"),
-        };
+        let event: HANDLE = CreateEventW(None, false, false, None)
+            .map_err(|e| format!("watch: cannot create event: {e}"))?;
         let cookie = match f7.RegisterAdaptersChangedEvent(event) {
             Ok(c) => c,
             Err(e) => {
                 let _ = CloseHandle(event);
-                return format!("watch: RegisterAdaptersChangedEvent failed: {e}\n");
+                return Err(format!("watch: RegisterAdaptersChangedEvent failed: {e}"));
             }
         };
-        let ms = Duration::from_secs(secs)
-            .as_millis()
-            .min(u32::MAX as u128 - 1) as u32;
+        let secs = secs.min(WATCH_MAX_SECS);
+        let ms = Duration::from_secs(secs).as_millis() as u32;
         let res = WaitForSingleObject(event, ms);
         let _ = f7.UnregisterAdaptersChangedEvent(cookie);
         let _ = CloseHandle(event);
         if res == WAIT_OBJECT_0 {
-            "watch: adapter change observed\n".into()
+            Ok("watch: adapter change observed\n".into())
+        } else if res == WAIT_TIMEOUT {
+            Ok(format!("watch: no change observed in {secs} s\n"))
+        } else if res == WAIT_FAILED {
+            Err("watch: wait failed (WAIT_FAILED)".into())
         } else {
-            format!("watch: no change observed in {secs} s\n")
+            Err(format!("watch: unexpected wait result {}", res.0))
         }
     }
 }
@@ -215,14 +593,22 @@ pub fn watch(secs: u64) -> String {
 mod tests {
     use super::*;
 
+    fn lu(high: i32, low: u32) -> Luid {
+        Luid { high, low }
+    }
+
+    fn eu(l: Luid, t: &str) -> EngineUse {
+        EngineUse {
+            luid: l,
+            engtype: t.into(),
+        }
+    }
+
     fn fake(chosen: Option<Luid>, f7: bool) -> AdapterReport {
         AdapterReport {
             adapters: vec![
                 AdapterInfo {
-                    luid: Luid {
-                        high: 0,
-                        low: 0xabcd,
-                    },
+                    luid: lu(0, 0xabcd),
                     vendor_id: 0x10de,
                     dedicated_vram_bytes: 8 * 1024 * 1024 * 1024,
                     software: false,
@@ -232,48 +618,61 @@ mod tests {
                         right: 1920,
                         bottom: 1080,
                     }],
+                    unreadable: false,
                 },
                 AdapterInfo {
-                    luid: Luid { high: 1, low: 0x1f },
+                    luid: lu(1, 0x1f),
                     vendor_id: 0x1414,
                     dedicated_vram_bytes: 0,
                     software: true,
                     outputs: vec![],
+                    unreadable: false,
+                },
+                AdapterInfo {
+                    luid: lu(0, 0),
+                    vendor_id: 0,
+                    dedicated_vram_bytes: 0,
+                    software: false,
+                    outputs: vec![],
+                    unreadable: true,
                 },
             ],
             chosen,
             factory7_available: f7,
+            pdh_error: None,
+            processes: vec![],
         }
     }
 
+    fn args(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
     #[test]
-    fn formats_luid_and_vram() {
+    fn formats_luid_like_the_counters() {
+        assert_eq!(format_luid(lu(0, 0xabcd)), "0x00000000_0x0000ABCD");
+        assert_eq!(format_luid(lu(-1, 0x1f)), "0xFFFFFFFF_0x0000001F");
         let out = format_report(&fake(None, true));
-        assert!(out.contains("luid=0:abcd"));
-        assert!(out.contains("luid=1:1f"));
+        assert!(out.contains("luid=0x00000000_0x0000ABCD"));
         assert!(out.contains("vendor=0x10de"));
         assert!(out.contains("vram=8192 MiB"));
         assert!(out.contains("rect=(0, 0)-(1920, 1080)"));
     }
 
     #[test]
-    fn marks_software_adapter() {
+    fn marks_software_and_unreadable_adapters() {
         let out = format_report(&fake(None, true));
-        let line = out.lines().find(|l| l.starts_with("adapter 1")).unwrap();
-        assert!(line.contains("[software]"));
+        let l1 = out.lines().find(|l| l.starts_with("adapter 1")).unwrap();
+        assert!(l1.contains("[software]"));
         let l0 = out.lines().find(|l| l.starts_with("adapter 0")).unwrap();
         assert!(!l0.contains("[software]"));
+        let l2 = out.lines().find(|l| l.starts_with("adapter 2")).unwrap();
+        assert!(l2.contains("unreadable"));
     }
 
     #[test]
     fn marks_chosen_adapter_once() {
-        let out = format_report(&fake(
-            Some(Luid {
-                high: 0,
-                low: 0xabcd,
-            }),
-            true,
-        ));
+        let out = format_report(&fake(Some(lu(0, 0xabcd)), true));
         assert_eq!(out.matches("[CHOSEN").count(), 1);
         let l0 = out.lines().find(|l| l.starts_with("adapter 0")).unwrap();
         assert!(l0.contains("[CHOSEN"));
@@ -288,9 +687,128 @@ mod tests {
     }
 
     #[test]
-    fn output_has_no_description_field() {
-        // The data model has no name fields at all, so a name cannot reach the output.
-        let out = format_report(&fake(None, true));
-        assert!(!out.contains("NVIDIA") && !out.contains("Microsoft Basic Render"));
+    fn parses_valid_instance_names() {
+        let i = parse_engine_instance(
+            "pid_1234_luid_0x00000000_0x0000F6F6_phys_0_eng_3_engtype_VideoDecode",
+        )
+        .unwrap();
+        assert_eq!(i.pid, 1234);
+        assert_eq!(i.luid, lu(0, 0xF6F6));
+        assert_eq!(i.engtype, "VideoDecode");
+        let j = parse_engine_instance("pid_4_luid_0xFFFFFFFF_0x00012350_phys_0_eng_0_engtype_3D")
+            .unwrap();
+        assert_eq!(j.luid, lu(-1, 0x12350));
+        assert_eq!(j.engtype, "3D");
+    }
+
+    #[test]
+    fn rejects_malformed_instance_names() {
+        for bad in [
+            "",
+            "pid_x_luid_0x0_0x1_phys_0_eng_0_engtype_3D",
+            "pid_1_luid_0xZZ_0x1_phys_0_eng_0_engtype_3D",
+            "pid_1_luid_0x0_0x1_phys_0_eng_0",
+            "pid_1_luid_0x0_0x1_phys_0_eng_0_engtype_",
+            "pid_1_luid_0x0_phys_0_eng_0_engtype_3D",
+            "pid_99999999999_luid_0x0_0x1_phys_0_eng_0_engtype_3D",
+            "total",
+        ] {
+            assert!(parse_engine_instance(bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn groups_engines_per_pid() {
+        let names = [
+            "pid_7_luid_0x00000000_0x0000000A_phys_0_eng_0_engtype_3D",
+            "pid_7_luid_0x00000000_0x0000000A_phys_0_eng_1_engtype_3D",
+            "pid_7_luid_0x00000000_0x0000000B_phys_0_eng_0_engtype_Copy",
+            "pid_8_luid_0x00000000_0x0000000A_phys_0_eng_0_engtype_3D",
+        ];
+        let inst: Vec<_> = names
+            .iter()
+            .filter_map(|n| parse_engine_instance(n))
+            .collect();
+        let e = engines_for_pid(&inst, 7);
+        assert_eq!(e.len(), 2);
+        let mut r = fake(Some(lu(0, 0xA)), true);
+        r.processes = build_processes(Some(8), &[7, 99], &inst);
+        let out = format_report(&r);
+        assert!(out.contains("pid 7: luid=0x00000000_0x0000000A engines=3D"));
+        assert!(out.contains("pid 7: luid=0x00000000_0x0000000B engines=Copy"));
+        assert!(out.contains(
+            "no GPU engine activity seen for pid 99 (it may not be rendering right now)"
+        ));
+        assert!(out.contains("same GPU: dwm=yes pid 7=no pid 99=unknown"));
+    }
+
+    #[test]
+    fn same_gpu_decision() {
+        let c = lu(0, 1);
+        let other = lu(0, 2);
+        assert_eq!(same_gpu(Some(c), &[eu(c, "3D")], &[]), Verdict::Yes);
+        assert_eq!(
+            same_gpu(Some(c), &[eu(c, "3D"), eu(other, "Copy")], &[]),
+            Verdict::No
+        );
+        assert_eq!(same_gpu(Some(c), &[eu(other, "3D")], &[]), Verdict::No);
+        assert_eq!(same_gpu(Some(c), &[], &[]), Verdict::Unknown);
+        assert_eq!(same_gpu(None, &[eu(c, "3D")], &[]), Verdict::Unknown);
+        // Software (WARP) activity is ignored.
+        assert_eq!(
+            same_gpu(Some(c), &[eu(c, "3D"), eu(other, "3D")], &[other]),
+            Verdict::Yes
+        );
+        assert_eq!(
+            same_gpu(Some(c), &[eu(other, "3D")], &[other]),
+            Verdict::Unknown
+        );
+    }
+
+    #[test]
+    fn missing_dwm_and_unavailable_counters_are_reported() {
+        let mut r = fake(Some(lu(0, 1)), true);
+        r.processes = build_processes(None, &[], &[]);
+        let out = format_report(&r);
+        assert!(out.contains("dwm: process not found"));
+        assert!(out.contains("same GPU: dwm=unknown"));
+        r.pdh_error = Some("PDH error 0x1".into());
+        let out = format_report(&r);
+        assert!(out.contains("GPU Engine counters unavailable"));
+        assert!(out.contains("dwm: unknown (counters unavailable)"));
+    }
+
+    #[test]
+    fn parses_watch_argument() {
+        assert_eq!(parse_watch(&args(&["adapters"])).unwrap(), None);
+        let w = parse_watch(&args(&["adapters", "--watch", "30"]))
+            .unwrap()
+            .unwrap();
+        assert_eq!((w.requested, w.effective), (30, 30));
+        let w = parse_watch(&args(&["--watch", "99999"])).unwrap().unwrap();
+        assert_eq!((w.requested, w.effective), (99999, WATCH_MAX_SECS));
+        assert!(watch_header(w).contains("clamped to 3600"));
+        for bad in [
+            &["--watch"][..],
+            &["--watch", "abc"],
+            &["--watch", "-1"],
+            &["--watch", "99999999999999999999999"],
+            &["--watch", "--pid", "1"],
+            &["--watch", "1", "--watch", "2"],
+        ] {
+            assert!(parse_watch(&args(bad)).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn parses_pid_arguments() {
+        assert_eq!(parse_pids(&args(&["adapters"])).unwrap(), Vec::<u32>::new());
+        assert_eq!(
+            parse_pids(&args(&["--pid", "12", "--watch", "1", "--pid", "34"])).unwrap(),
+            vec![12, 34]
+        );
+        assert!(parse_pids(&args(&["--pid"])).is_err());
+        assert!(parse_pids(&args(&["--pid", "x"])).is_err());
+        assert!(parse_pids(&args(&["--pid", "-3"])).is_err());
     }
 }
