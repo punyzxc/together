@@ -3,14 +3,7 @@
 //!
 //! Usage: `capture-bench run [--metrics-secs N]` (orchestrator) or `capture-bench source ...` (internal).
 
-mod fgwatch;
-mod metrics;
-mod offscreen;
-mod pattern;
-mod rig;
-mod scenarios;
-mod source;
-
+use capture_bench::{scenarios, source};
 use std::time::Duration;
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
