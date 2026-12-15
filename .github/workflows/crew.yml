@@ -27,13 +27,19 @@ jobs:
   # The job name `check` is the required-check context in main's protection (crew github setup).
   check:
     if: github.event_name != 'schedule' && github.event_name != 'issues'
-    runs-on: ubuntu-latest
+    # Together is a Windows-only Rust workspace (windows-rs, WGC, D3D11): checks run on Windows.
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - uses: astral-sh/setup-uv@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: "rustfmt, clippy" }
+      - uses: Swatinem/rust-cache@v2
       - name: Install agent-crew (npm, pinned version)
         run: npm install -g "${{ vars.CREW_HARNESS }}"
       # Drift is advisory. Defer other errors until the product checks have run.
@@ -68,15 +74,6 @@ jobs:
           else
             echo "::warning::The base commit has no crew.config.json - using the version from the PR"
           fi
-      # Clean runner: without node_modules the lint/tsc/test steps from crew.config.json fail on every PR.
-      # Python dependencies are installed by `uv run` itself (it syncs the api/ environment before running).
-      - name: Product dependencies (web/, api/)
-        run: |
-          for d in web api; do
-            if [ -f "$d/package-lock.json" ]; then npm --prefix "$d" ci --no-audit --no-fund
-            elif [ -f "$d/package.json" ]; then npm --prefix "$d" install --no-audit --no-fund
-            fi
-          done
       - name: crew check
         run: crew check --json
       - name: Event-mode compliance check (no-op unless event mode is configured)
@@ -90,7 +87,7 @@ jobs:
     if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
     permissions:
-      contents: write # crew merge-ready merges ready PRs
+      contents: read # merges are done by the human owner, not by this job
       issues: write # change status labels and write release markers
       pull-requests: write # recompute crew-guard and merge ready PRs
       statuses: write # the crew-guard commit status
@@ -131,11 +128,7 @@ jobs:
             { echo '### crew guard could not be recomputed for these PRs'; echo; printf '%s' "$problems"; } >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      # Merge PRs that are ready but not auto-merged (risk:high, or auto-merge off): no agent session needed.
-      - name: Merge ready PRs
-        if: steps.recompute.outputs.listed == 'true'
-        env: { GH_TOKEN: "${{ github.token }}" }
-        run: crew merge-ready --json
+      # Together: PRs are merged only by the human owner, so the scheduled "crew merge-ready" step is removed.
 
       # Merges made with GITHUB_TOKEN trigger no workflows, so the "issue closed → promote" job never runs for them.
       # Promote here: tasks waiting on what was just merged become ready now, not on the next tick.
