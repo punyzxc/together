@@ -54,8 +54,10 @@ pub struct FreezeDetector {
     state: FreezeState,
     /// Last seen frame generation and when it first appeared.
     generation: Option<(u64, Duration)>,
-    /// First grid of the current static run and when it was taken.
-    static_run: Option<(LumaGrid, Duration)>,
+    /// First grid of the current static run, when it was taken, and when the latest grid
+    /// that matched it was taken. The run only grows through compared grids, so a sampler
+    /// that stops producing grids can never turn into `StaticContent`.
+    static_run: Option<(LumaGrid, Duration, Duration)>,
 }
 
 impl Default for FreezeDetector {
@@ -109,9 +111,10 @@ impl FreezeDetector {
         let same = self
             .static_run
             .as_ref()
-            .is_some_and(|(r, _)| self.similar(r, grid));
-        if !same {
-            self.static_run = Some((grid.clone(), now));
+            .is_some_and(|(r, _, _)| self.similar(r, grid));
+        match (&mut self.static_run, same) {
+            (Some((_, _, last)), true) => *last = now,
+            _ => self.static_run = Some((grid.clone(), now, now)),
         }
         self.evaluate(now);
     }
@@ -132,7 +135,7 @@ impl FreezeDetector {
         let is_static = self
             .static_run
             .as_ref()
-            .is_some_and(|&(_, since)| now.saturating_sub(since) >= self.cfg.static_after);
+            .is_some_and(|&(_, since, last)| last.saturating_sub(since) >= self.cfg.static_after);
         // NoFrames wins: with no frames the grid is trivially static.
         self.state = if no_frames {
             FreezeState::Frozen(FreezeReason::NoFrames)
@@ -249,6 +252,21 @@ mod tests {
         assert_eq!(d.state(), FreezeState::Frozen(FreezeReason::NoFrames));
         d.frame_generation(2, ms(20_100));
         assert_eq!(d.state(), FreezeState::Ok);
+    }
+
+    #[test]
+    fn frames_without_fresh_grids_never_become_static() {
+        // The sampler produced one grid and then stopped (e.g. a failed readback): frames keep
+        // arriving, but nothing was compared, so the content cannot be called static.
+        let mut d = FreezeDetector::default();
+        d.grid(&grid(80), ms(0));
+        for (i, t) in (0..=20_000u64).step_by(100).enumerate() {
+            d.frame_generation(i as u64, ms(t));
+        }
+        assert_eq!(d.state(), FreezeState::Ok);
+        // A matching grid at 20 s does extend the run past 15 s.
+        d.grid(&grid(80), ms(20_000));
+        assert_eq!(d.state(), FreezeState::Frozen(FreezeReason::StaticContent));
     }
 
     #[test]
