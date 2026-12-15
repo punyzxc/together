@@ -92,24 +92,30 @@ test('contract documents pairing, bounds and refusals', () => {
   }
 });
 
-test('T-19 projections and contextual authorization', async () => {
+test('T-19 projections remain valid for both slots and reject missing or extra fields', async () => {
   const { validateEvent } = await import('../../contracts/validate.mjs');
-  for (const n of ['appearance', 'reaction']) {
-    const { sender, seq, ...event } = JSON.parse(file(n));
-    assert.equal(sender, 1);
-    assert.ok(seq > 0);
-    assert.equal(validateEvent(event), true);
+  for (const name of ['appearance', 'reaction']) {
+    for (const slot of [1, 2]) {
+      const original = JSON.parse(file(name));
+      const sync = { ...original, sender: slot, ...(name === 'appearance' ? { participant_id: slot } : { target: 3 - slot }) };
+      assert.equal(matches(schema, sync), true);
+      const { sender, seq, ...event } = sync;
+      assert.equal(validateEvent(event), true);
+      const missing = { ...sync };
+      delete missing[name === 'appearance' ? 'appearance' : 'reaction'];
+      assert.equal(matches(schema, missing), false);
+      assert.equal(matches(schema, { ...sync, extra: true }), false);
+      const projectedMissing = { ...event };
+      delete projectedMissing[name === 'appearance' ? 'appearance' : 'reaction'];
+      assert.equal(validateEvent(projectedMissing), false);
+      assert.equal(validateEvent({ ...event, extra: true }), false);
+    }
   }
-  const allowed = (event, authenticatedSlot, previousSeq, ended) =>
-    !ended && event.sender === authenticatedSlot && event.seq > previousSeq &&
-    (event.type !== 'appearance.update' || event.participant_id === event.sender) &&
-    (event.type !== 'reaction.send' || event.target !== event.sender);
-  const a = JSON.parse(file('appearance'));
-  const r = JSON.parse(file('reaction'));
-  assert.equal(allowed(a, 1, 0, false), true);
-  assert.equal(allowed(a, 2, 0, false), false);
-  assert.equal(allowed({...a, participant_id: 2}, 1, 0, false), false);
-  assert.equal(allowed({...r, target: 1}, 1, 0, false), false);
-  assert.equal(allowed(r, 1, r.seq, false), false);
-  assert.equal(allowed(r, 1, 0, true), false);
+});
+
+test('positional reaction reference still points to the T-19 reaction.send branch', () => {
+  const branch = appearance.oneOf[1];
+  assert.equal(branch.properties.type.const, 'reaction.send');
+  const syncReaction = schema.oneOf.find(branch => branch.properties.type.const === 'reaction.send');
+  assert.equal(syncReaction.properties.reaction.$ref, 'appearance.schema.json#/oneOf/1/properties/reaction');
 });
