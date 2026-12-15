@@ -130,6 +130,9 @@ unsafe impl Sync for FrameInput {}
 
 struct SlotInner {
     frame: Mutex<Option<FrameInput>>,
+    /// Bumped every time a published frame is cleared. Cards compare it with the epoch they
+    /// last saw, so a clear is noticed even when the next frame reuses an old generation.
+    epoch: AtomicU64,
     wake: Arc<Event>,
 }
 
@@ -146,8 +149,17 @@ impl FrameSlot {
 
     /// Drops the current frame and its GPU references.
     pub fn clear(&self) {
-        *lock(&self.0.frame) = None;
+        {
+            let mut g = lock(&self.0.frame);
+            if g.take().is_some() {
+                self.0.epoch.fetch_add(1, Ordering::SeqCst);
+            }
+        }
         self.0.wake.set();
+    }
+
+    fn epoch(&self) -> u64 {
+        self.0.epoch.load(Ordering::SeqCst)
     }
 
     fn get(&self) -> Option<FrameInput> {
@@ -262,6 +274,7 @@ impl OverlayHost {
     pub fn frame_slot(&self) -> FrameSlot {
         FrameSlot(Arc::new(SlotInner {
             frame: Mutex::new(None),
+            epoch: AtomicU64::new(0),
             wake: self.shared.wake.clone(),
         }))
     }
@@ -446,7 +459,9 @@ struct Card {
     state: SourceState,
     visible: bool,
     frames: FrameSlot,
-    last_generation: u64,
+    last_generation: Option<u64>,
+    /// Slot epoch this card has already reacted to.
+    seen_epoch: u64,
     last_present: Option<Instant>,
     dirty: bool,
     readbacks: Vec<Sender<Result<Readback>>>,
@@ -468,7 +483,7 @@ impl Card {
             && self.state == SourceState::Live
             && lock(&self.frames.0.frame)
                 .as_ref()
-                .is_some_and(|f| f.generation != self.last_generation)
+                .is_some_and(|f| Some(f.generation) != self.last_generation)
     }
 
     /// Draws the card. `force` ignores the fps cap.
@@ -500,7 +515,7 @@ impl Card {
                 self.last_present = Some(Instant::now());
                 self.dirty = false;
                 if let Some(f) = &frame {
-                    self.last_generation = f.generation;
+                    self.last_generation = Some(f.generation);
                 }
                 if let Some(img) = img {
                     for r in self.readbacks.drain(..) {
@@ -576,8 +591,9 @@ impl Overlay {
             fps: cfg.fps,
             state: SourceState::Live,
             visible: cfg.visible,
+            seen_epoch: cfg.frames.epoch(),
             frames: cfg.frames,
-            last_generation: 0,
+            last_generation: None,
             last_present: None,
             dirty: true,
             readbacks: Vec::new(),
@@ -632,8 +648,9 @@ impl Overlay {
                 c.sync_aspect();
             }
             Update::Frames(slot) => {
+                c.seen_epoch = slot.epoch();
                 c.frames = slot;
-                c.last_generation = 0;
+                c.last_generation = None;
             }
             Update::Visible(v) => {
                 c.visible = v;
@@ -698,6 +715,14 @@ impl Overlay {
         let mut next: Option<Duration> = None;
         let pipe = &self.pipe;
         for c in self.cards.values_mut() {
+            // The slot was cleared since we last looked: forget the generation and redraw
+            // once into the no-frame state (hidden cards redraw when they are shown).
+            let epoch = c.frames.epoch();
+            if epoch != c.seen_epoch {
+                c.seen_epoch = epoch;
+                c.last_generation = None;
+                c.dirty = true;
+            }
             if c.wnd.size_dirty.swap(false, Ordering::SeqCst) {
                 let (w, h) = (
                     c.wnd.width.load(Ordering::SeqCst),
