@@ -5,7 +5,7 @@ use crate::window::{self, WndShared};
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -191,12 +191,20 @@ pub struct CardConfig {
     pub frames: FrameSlot,
 }
 
+/// Capacity of the overlay event queue; further events are dropped and counted.
+const EVENT_QUEUE: usize = 64;
+
 /// Asynchronous notifications from the overlay thread (see `OverlayHost::try_recv_event`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverlayEvent {
-    /// `SetWindowDisplayAffinity` failed for a card (`code` is the failure HRESULT). The card
-    /// stays capturable; nothing guarantees exclusion.
-    CaptureExclusionFailed { card: CardId, code: i32 },
+    /// `SetWindowDisplayAffinity` failed for a card (`code` is the failure HRESULT) while
+    /// asking for `requested` (`true` = exclude, `false` = allow capture). The card keeps
+    /// whatever affinity it had before; nothing guarantees exclusion.
+    CaptureExclusionFailed {
+        card: CardId,
+        code: i32,
+        requested: bool,
+    },
     /// The OS accepted the display affinity for a card. This is not a promise that every
     /// capture path leaves the card out (best effort, R-09).
     CaptureExclusionApplied { card: CardId, excluded: bool },
@@ -226,7 +234,7 @@ enum Update {
 }
 
 enum Cmd {
-    Create(CardConfig, bool, Sender<Result<(CardId, Arc<CardInfo>)>>),
+    Create(CardConfig, Sender<Result<(CardId, Arc<CardInfo>)>>),
     Update(CardId, Update),
     Readback(CardId, Sender<Result<Readback>>),
     Destroy(CardId),
@@ -236,9 +244,6 @@ enum Cmd {
 }
 
 struct HostShared {
-    /// Host-wide "exclude cards from screen capture" setting (best effort, R-09). New cards
-    /// get the current value. True by default.
-    exclude_from_capture: AtomicBool,
     tx: Mutex<Sender<Cmd>>,
     wake: Arc<Event>,
 }
@@ -255,6 +260,7 @@ impl HostShared {
 pub struct OverlayHost {
     shared: Arc<HostShared>,
     events: Mutex<Receiver<OverlayEvent>>,
+    dropped_events: Arc<AtomicU64>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -264,12 +270,14 @@ impl OverlayHost {
         let (tx, rx) = mpsc::channel();
         let wake = Arc::new(Event::new()?);
         let (ready_tx, ready_rx) = mpsc::channel::<Result<()>>();
-        let (ev_tx, ev_rx) = mpsc::channel::<OverlayEvent>();
+        let (ev_tx, ev_rx) = mpsc::sync_channel::<OverlayEvent>(EVENT_QUEUE);
+        let dropped_events = Arc::new(AtomicU64::new(0));
+        let thread_dropped = dropped_events.clone();
         let thread_wake = wake.clone();
         let device = SendDevice(device);
         let thread = std::thread::Builder::new()
             .name("together-overlay".into())
-            .spawn(move || overlay_main(device, rx, thread_wake, ready_tx, ev_tx))
+            .spawn(move || overlay_main(device, rx, thread_wake, ready_tx, ev_tx, thread_dropped))
             .map_err(|_| OverlayError::HostGone)?;
         match ready_rx.recv() {
             Ok(Ok(())) => {}
@@ -281,23 +289,25 @@ impl OverlayHost {
         }
         Ok(OverlayHost {
             shared: Arc::new(HostShared {
-                exclude_from_capture: AtomicBool::new(true),
                 tx: Mutex::new(tx),
                 wake,
             }),
             events: Mutex::new(ev_rx),
+            dropped_events,
             thread: Some(thread),
         })
     }
 
-    /// Next pending overlay event, if any. Never blocks.
+    /// Next pending overlay event, if any (polling; the event queue is bounded, see
+    /// [`OverlayHost::dropped_events`]).
     pub fn try_recv_event(&self) -> Option<OverlayEvent> {
         lock(&self.events).try_recv().ok()
     }
 
-    /// Waits up to `timeout` for the next overlay event.
-    pub fn recv_event_timeout(&self, timeout: Duration) -> Option<OverlayEvent> {
-        lock(&self.events).recv_timeout(timeout).ok()
+    /// Number of events dropped because nobody drained the bounded event queue
+    /// (`EVENT_QUEUE` entries). The overlay thread never blocks on it.
+    pub fn dropped_events(&self) -> u64 {
+        self.dropped_events.load(Ordering::SeqCst)
     }
 
     /// Sets the host-wide "exclude cards from screen capture" setting (used by every card
@@ -305,9 +315,6 @@ impl OverlayHost {
     /// were addressed. Blocks until the overlay thread has applied it (bounded wait); the
     /// outcome per card arrives as an `OverlayEvent`. Best effort, see R-09.
     pub fn set_exclude_from_capture_all(&self, excluded: bool) -> Result<usize> {
-        self.shared
-            .exclude_from_capture
-            .store(excluded, Ordering::SeqCst);
         let (tx, rx) = mpsc::channel();
         self.shared.send(Cmd::ExcludeFromCaptureAll(excluded, tx))?;
         rx.recv_timeout(Duration::from_secs(5))
@@ -341,8 +348,7 @@ impl OverlayHost {
     /// Creates a card window. Blocks until the window exists.
     pub fn create_card(&self, config: CardConfig) -> Result<CardHandle> {
         let (tx, rx) = mpsc::channel();
-        let exclude = self.shared.exclude_from_capture.load(Ordering::SeqCst);
-        self.shared.send(Cmd::Create(config, exclude, tx))?;
+        self.shared.send(Cmd::Create(config, tx))?;
         let (id, info) = rx
             .recv_timeout(Duration::from_secs(5))
             .map_err(|_| OverlayError::HostGone)??;
@@ -590,7 +596,11 @@ impl Card {
 }
 
 struct Overlay {
-    events: Sender<OverlayEvent>,
+    events: SyncSender<OverlayEvent>,
+    dropped_events: Arc<AtomicU64>,
+    /// Host-wide "exclude cards from screen capture" setting (best effort, R-09), owned by the
+    /// overlay thread so creation and changes are strictly ordered. New cards get this value.
+    exclude: bool,
     pipe: Pipeline,
     class: Vec<u16>,
     cards: HashMap<u64, Card>,
@@ -601,12 +611,18 @@ impl Overlay {
     fn apply_exclusion(&self, id: CardId, hwnd: HWND, excluded: bool) {
         let ev = match window::set_capture_exclusion(hwnd, excluded) {
             Ok(()) => OverlayEvent::CaptureExclusionApplied { card: id, excluded },
-            Err(code) => OverlayEvent::CaptureExclusionFailed { card: id, code },
+            Err(code) => OverlayEvent::CaptureExclusionFailed {
+                card: id,
+                code,
+                requested: excluded,
+            },
         };
-        let _ = self.events.send(ev);
+        if self.events.try_send(ev).is_err() {
+            self.dropped_events.fetch_add(1, Ordering::SeqCst);
+        }
     }
 
-    fn create(&mut self, cfg: CardConfig, exclude: bool) -> Result<(CardId, Arc<CardInfo>)> {
+    fn create(&mut self, cfg: CardConfig) -> Result<(CardId, Arc<CardInfo>)> {
         let (mut w, mut h) = (
             cfg.size.0.max(window::MIN_CARD_SIZE as u32),
             cfg.size.1.max(window::MIN_CARD_SIZE as u32),
@@ -623,6 +639,11 @@ impl Overlay {
         wnd.set_shape(cfg.shape);
         let hwnd =
             window::create_card_window(&self.class, cfg.position.0, cfg.position.1, w, h, &wnd)?;
+        // Apply the capture affinity before the window is shown or rendered, so a card that
+        // appears during a screen share is never capturable for a moment (when the OS accepts it).
+        let id = self.next_id;
+        self.next_id += 1;
+        self.apply_exclusion(CardId(id), hwnd, self.exclude);
         let surface = match CardSurface::new(&self.pipe, hwnd, w, h) {
             Ok(s) => s,
             Err(e) => {
@@ -667,10 +688,7 @@ impl Overlay {
             window::show_no_activate(hwnd, true);
             card.render(&self.pipe);
         }
-        let id = self.next_id;
-        self.next_id += 1;
         self.cards.insert(id, card);
-        self.apply_exclusion(CardId(id), hwnd, exclude);
         Ok((CardId(id), info))
     }
 
@@ -723,6 +741,10 @@ impl Overlay {
             Update::Visible(v) => {
                 c.visible = v;
                 window::show_no_activate(c.hwnd, v);
+                if v {
+                    // R-08: a card that becomes visible again is a restore point.
+                    window::reassert_topmost(c.hwnd);
+                }
             }
             Update::Move(x, y) => window::move_resize(c.hwnd, Some((x, y)), None),
             Update::Resize(w, h) => window::move_resize(c.hwnd, None, Some((w, h))),
@@ -747,8 +769,8 @@ impl Overlay {
 
     fn handle(&mut self, cmd: Cmd) -> bool {
         match cmd {
-            Cmd::Create(cfg, exclude, reply) => {
-                let _ = reply.send(self.create(cfg, exclude));
+            Cmd::Create(cfg, reply) => {
+                let _ = reply.send(self.create(cfg));
             }
             Cmd::Update(id, u) => self.update(id, u),
             Cmd::Readback(id, reply) => match self.cards.get_mut(&id.0) {
@@ -773,6 +795,7 @@ impl Overlay {
                 let _ = reply.send(self.cards.len());
             }
             Cmd::ExcludeFromCaptureAll(on, reply) => {
+                self.exclude = on;
                 let targets: Vec<(u64, HWND)> =
                     self.cards.iter().map(|(id, c)| (*id, c.hwnd)).collect();
                 for (id, hwnd) in &targets {
@@ -841,7 +864,8 @@ fn overlay_main(
     rx: Receiver<Cmd>,
     wake: Arc<Event>,
     ready: Sender<Result<()>>,
-    events: Sender<OverlayEvent>,
+    events: SyncSender<OverlayEvent>,
+    dropped_events: Arc<AtomicU64>,
 ) {
     // SAFETY: COM/DPI initialisation for this thread; balanced below.
     let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
@@ -864,6 +888,8 @@ fn overlay_main(
             let _ = ready.send(Ok(()));
             Overlay {
                 events,
+                dropped_events,
+                exclude: true,
                 pipe,
                 class,
                 cards: HashMap::new(),

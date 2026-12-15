@@ -52,9 +52,10 @@ struct Rig {
     host: OverlayHost,
 }
 
-/// None = no usable GPU (the caller prints SKIPPED).
+/// None only when there is no hardware D3D11 device (the caller prints SKIPPED). Every other
+/// failure (host start, card creation) fails the test.
 fn rig(click_through: bool, exclude: bool) -> Option<Rig> {
-    let host = OverlayHost::new(device()?).ok()?;
+    let host = OverlayHost::new(device()?).expect("overlay host must start with a device");
     if !exclude {
         assert_eq!(host.set_exclude_from_capture_all(false).ok(), Some(0));
     }
@@ -76,7 +77,7 @@ fn rig(click_through: bool, exclude: bool) -> Option<Rig> {
             visible: true,
             frames: slot,
         })
-        .ok()?;
+        .expect("card creation must succeed");
     let mut r = RECT::default();
     // SAFETY: valid window and out pointer.
     unsafe {
@@ -104,18 +105,21 @@ fn affinity(r: &Rig) -> Result<u32, ()> {
         .map_err(|_| ())
 }
 
-/// Waits for an overlay event matching `pred`.
+/// Polls for an overlay event matching `pred` (other events are skipped).
 fn wait_event(r: &Rig, pred: impl Fn(&OverlayEvent) -> bool) -> bool {
+    next_event(r, pred).is_some()
+}
+
+fn next_event(r: &Rig, pred: impl Fn(&OverlayEvent) -> bool) -> Option<OverlayEvent> {
     let t0 = Instant::now();
     while t0.elapsed() < Duration::from_secs(5) {
-        let left = Duration::from_secs(5).saturating_sub(t0.elapsed());
-        match r.host.recv_event_timeout(left) {
-            Some(ev) if pred(&ev) => return true,
+        match r.host.try_recv_event() {
+            Some(ev) if pred(&ev) => return Some(ev),
             Some(_) => {}
-            None => return false,
+            None => std::thread::sleep(Duration::from_millis(5)),
         }
     }
-    false
+    None
 }
 
 fn applied(excluded: bool) -> impl Fn(&OverlayEvent) -> bool {
@@ -200,20 +204,37 @@ fn creating_a_card_does_not_change_the_foreground_window() {
     );
 }
 
+/// True when the OS accepted `WDA_EXCLUDEFROMCAPTURE` for the first card event; false when it
+/// reported a failure (then the failure must name this card and the affinity stays `WDA_NONE`).
+fn first_event_accepted(r: &Rig) -> bool {
+    let first = next_event(r, |_| true).expect("an event for the new card");
+    match first {
+        OverlayEvent::CaptureExclusionApplied { card, excluded } => {
+            eprintln!("branch: applied (excluded={excluded})");
+            assert_eq!(card, r.card.id());
+            assert!(excluded, "the default is exclusion");
+            true
+        }
+        OverlayEvent::CaptureExclusionFailed {
+            card,
+            code,
+            requested,
+        } => {
+            eprintln!("branch: failed (code={code:#x}, requested={requested})");
+            assert_eq!(card, r.card.id());
+            assert!(requested);
+            assert_eq!(affinity(r), Ok(WDA_NONE.0));
+            false
+        }
+    }
+}
+
 #[test]
 fn capture_exclusion_is_on_by_default_and_follows_the_setting() {
     let r = rig_or_skip!(false, true);
-    let first = r
-        .host
-        .recv_event_timeout(Duration::from_secs(5))
-        .expect("an event for the new card");
-    if matches!(first, OverlayEvent::CaptureExclusionFailed { .. }) {
-        // Older OS builds may refuse WDA_EXCLUDEFROMCAPTURE: the failure must be reported
-        // and the window must stay capturable.
-        assert_eq!(affinity(&r), Ok(WDA_NONE.0));
+    if !first_event_accepted(&r) {
         return;
     }
-    assert!(applied(true)(&first), "unexpected first event {first:?}");
     assert_eq!(affinity(&r), Ok(WDA_EXCLUDEFROMCAPTURE.0), "default");
     r.card.set_exclude_from_capture(false).expect("off");
     assert!(wait_event(&r, applied(false)), "no applied event for off");
@@ -228,12 +249,63 @@ fn capture_exclusion_is_on_by_default_and_follows_the_setting() {
         Ok(WDA_EXCLUDEFROMCAPTURE.0),
         "after all(true)"
     );
+    assert_eq!(r.host.dropped_events(), 0);
+}
+
+#[test]
+fn click_through_card_keeps_and_changes_its_affinity() {
+    let r = rig_or_skip!(true, true);
+    if !first_event_accepted(&r) {
+        return;
+    }
+    let ex = ex_style(&r);
+    assert_ne!(ex & WS_EX_LAYERED.0, 0, "layered click-through card");
+    assert_eq!(
+        affinity(&r),
+        Ok(WDA_EXCLUDEFROMCAPTURE.0),
+        "layered, default"
+    );
+    r.card.set_exclude_from_capture(false).expect("off");
+    assert!(wait_event(&r, applied(false)));
+    assert_eq!(affinity(&r), Ok(WDA_NONE.0), "layered, off");
+    r.card.set_click_through(false).expect("click-through off");
+    r.card.set_exclude_from_capture(true).expect("on");
+    assert!(wait_event(&r, applied(true)));
+    assert_eq!(
+        affinity(&r),
+        Ok(WDA_EXCLUDEFROMCAPTURE.0),
+        "after layered removed"
+    );
+}
+
+#[test]
+fn hidden_card_follows_the_setting() {
+    let r = rig_or_skip!(false, true);
+    if !first_event_accepted(&r) {
+        return;
+    }
+    r.card.set_visible(false).expect("hide");
+    assert_eq!(r.host.set_exclude_from_capture_all(false).ok(), Some(1));
+    assert!(wait_event(&r, applied(false)));
+    assert_eq!(affinity(&r), Ok(WDA_NONE.0), "hidden, off");
+    assert_eq!(r.host.set_exclude_from_capture_all(true).ok(), Some(1));
+    assert!(wait_event(&r, applied(true)));
+    assert_eq!(affinity(&r), Ok(WDA_EXCLUDEFROMCAPTURE.0), "hidden, on");
+    r.card.set_visible(true).expect("show");
+    r.card.reassert_topmost().expect("topmost");
+    assert_eq!(affinity(&r), Ok(WDA_EXCLUDEFROMCAPTURE.0), "shown again");
+    assert_ne!(ex_style(&r) & WS_EX_TOPMOST.0, 0);
 }
 
 #[test]
 fn host_setting_off_before_creation_gives_wda_none() {
     let r = rig_or_skip!(false, false);
-    assert!(wait_event(&r, applied(false)));
+    let first = next_event(&r, |_| true).expect("an event for the new card");
+    eprintln!("branch: {first:?}");
+    assert!(applied(false)(&first));
+    assert!(
+        matches!(first, OverlayEvent::CaptureExclusionApplied { card, .. } if card == r.card.id())
+    );
     assert_eq!(affinity(&r), Ok(WDA_NONE.0));
 }
 

@@ -161,11 +161,12 @@ unsafe extern "system" fn card_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
         }
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
-        // R-08: a display change is one of the few events that may reorder topmost windows, so
-        // z-order is refreshed here (and on creation / explicit calls), never from a timer.
+        // R-08 only suggests re-asserting z-order on display changes and says the reaction must
+        // still be verified experimentally; there is no timer-based re-raising.
         WM_DISPLAYCHANGE => {
             reassert_topmost(hwnd);
-            LRESULT(0)
+            // SAFETY: default processing of the message.
+            unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
         }
         WM_ERASEBKGND => LRESULT(1),
         WM_GETMINMAXINFO => {
