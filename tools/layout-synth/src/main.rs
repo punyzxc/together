@@ -6,7 +6,7 @@ use std::{
     path::PathBuf,
 };
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Rect {
     x: u32,
     y: u32,
@@ -17,8 +17,8 @@ struct Rect {
 fn rect(x: u32, y: u32, w: u32, h: u32, video: bool) -> Rect {
     Rect { x, y, w, h, video }
 }
-fn layouts() -> Vec<(&'static str, Vec<Rect>)> {
-    vec![
+fn layouts(seed: u64) -> Vec<(&'static str, Vec<Rect>)> {
+    let mut result = vec![
         ("grid-1", vec![rect(240, 120, 800, 450, true)]),
         (
             "grid-2",
@@ -56,8 +56,8 @@ fn layouts() -> Vec<(&'static str, Vec<Rect>)> {
         (
             "sidebar",
             vec![
-                rect(40, 185, 470, 264, true),
-                rect(526, 185, 470, 264, true),
+                rect(40, 186, 470, 264, true),
+                rect(526, 186, 470, 264, true),
             ],
         ),
         (
@@ -67,7 +67,22 @@ fn layouts() -> Vec<(&'static str, Vec<Rect>)> {
                 rect(652, 190, 548, 308, false),
             ],
         ),
-    ]
+        ("ui-only", vec![]),
+    ];
+    for (family, (_, tiles)) in result.iter_mut().enumerate() {
+        let v = mix_seed(seed ^ (family as u64).wrapping_mul(0x9e3779b97f4a7c15));
+        let inset_x = 2 * (1 + (v % 7) as u32);
+        let inset_y = 2 * (1 + ((v >> 8) % 7) as u32);
+        let dx = 2 * ((v >> 16) % 11) as i32 - 10;
+        let dy = 2 * ((v >> 24) % 11) as i32 - 10;
+        for t in tiles {
+            t.x = (t.x as i32 + inset_x as i32 + dx) as u32;
+            t.y = (t.y as i32 + inset_y as i32 + dy) as u32;
+            t.w -= 2 * inset_x;
+            t.h -= 2 * inset_y;
+        }
+    }
+    result
 }
 // Map a logical coordinate to the first physical pixel whose floor-mapped
 // coordinate reaches it. This preserves the original 1.5x rasterization.
@@ -91,6 +106,12 @@ fn static_image(kind: &str, tiles: &[Rect], width: u32, height: u32) -> Vec<u8> 
                 } else {
                     [36, 37, 43]
                 };
+            }
+            if kind == "ui-only"
+                && (580..636).contains(&py)
+                && (0..4).any(|i| (160 + 240 * i..352 + 240 * i).contains(&px))
+            {
+                color = [48, 52, 60];
             }
             for t in tiles {
                 if px >= t.x && px < t.x + t.w && py >= t.y && py < t.y + t.h {
@@ -116,7 +137,10 @@ fn static_image(kind: &str, tiles: &[Rect], width: u32, height: u32) -> Vec<u8> 
     pixels
 }
 fn mix_seed(seed: u64) -> u64 {
-    seed ^ (seed >> 7) ^ (seed >> 17) ^ (seed >> 31) ^ (seed >> 47)
+    let mut v = seed.wrapping_add(0x9e3779b97f4a7c15);
+    v = (v ^ (v >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+    v = (v ^ (v >> 27)).wrapping_mul(0x94d049bb133111eb);
+    v ^ (v >> 31)
 }
 fn draw_video(pixels: &mut [u8], tiles: &[Rect], width: u32, height: u32, seed: u64, frame: u32) {
     let mixed = mix_seed(seed);
@@ -129,9 +153,14 @@ fn draw_video(pixels: &mut [u8], tiles: &[Rect], width: u32, height: u32, seed: 
             let py = y * 720 / height;
             for x in left..right {
                 let px = x * 1280 / width;
-                let value =
-                    ((px / 8 + py / 8 + frame * 17 + index as u32 * 29 + (mixed % 251) as u32)
-                        % 100) as u8;
+                let noise = mix_seed(
+                    mixed
+                        ^ ((px / 32) as u64).wrapping_mul(0x9e3779b9)
+                        ^ ((py / 32) as u64).wrapping_mul(0x85ebca6b)
+                        ^ index as u64,
+                );
+                let speed = 1 + ((mixed >> (index * 7)) % 7) as u32;
+                let value = ((noise % 45) as u32 + (px / 8 + py / 8 + frame * speed) % 50) as u8;
                 let i = ((y * width + x) * 3) as usize;
                 pixels[i..i + 3].copy_from_slice(&[40 + value, 55 + value, 75 + value]);
             }
@@ -167,7 +196,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         return Err("output directory must be empty".into());
     }
     for (width, height) in [(1280u32, 720u32), (1920, 1080)] {
-        for (kind, tiles) in layouts() {
+        for (kind, tiles) in layouts(seed) {
             let mut pixels = static_image(kind, &tiles, width, height);
             for frame in 0..frames {
                 draw_video(&mut pixels, &tiles, width, height, seed, frame);
@@ -212,6 +241,42 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn small_and_high_seed_bits_change_every_family_geometry() {
+        for (a, b) in [(1, 2), (1, 1 + (1u64 << 63)), (1, 252)] {
+            let left = super::layouts(a);
+            let right = super::layouts(b);
+            for ((name, l), (_, r)) in left.iter().zip(right.iter()) {
+                if *name != "ui-only" {
+                    assert_ne!(l, r, "{name} {a} {b}");
+                }
+            }
+        }
+    }
+    #[test]
+    fn noise_and_motion_vary_independently() {
+        let rects = vec![super::rect(10, 10, 100, 100, true)];
+        let render = |seed, frame| {
+            let mut pixels = vec![0; 1280 * 720 * 3];
+            super::draw_video(&mut pixels, &rects, 1280, 720, seed, frame);
+            pixels
+        };
+        let a = render(1, 0);
+        let b = render(2, 0);
+        let c = render(1, 1);
+        let d = render(2, 1);
+        assert_ne!(a, b);
+        assert_ne!(a, c);
+        let at = |p: &[u8], x: usize| p[(20 * 1280 + x) * 3];
+        assert_ne!(
+            at(&c, 20) as i16 - at(&a, 20) as i16,
+            at(&d, 20) as i16 - at(&b, 20) as i16
+        );
+        assert_ne!(
+            at(&a, 20).abs_diff(at(&a, 52)),
+            at(&b, 20).abs_diff(at(&b, 52))
+        );
+    }
     #[test]
     fn seed_mixing_distinguishes_previous_collision() {
         assert_ne!(super::mix_seed(1) % 251, super::mix_seed(252) % 251);
