@@ -5,6 +5,13 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
+[lib]
+name = "capture_bench"
+
+[[bin]]
+name = "capture-bench"
+path = "src/main.rs"
+
 [dependencies]
 together-core.workspace = true
 together-capture = { path = "../../crates/together-capture" }
