@@ -82,7 +82,7 @@ fn report(name: &str, r: &Run) {
 
 #[test]
 fn holdout_grids_reach_mean_iou_085() {
-    let (mut tiles, mut sum) = (0usize, 0.0f64);
+    let (mut tiles, mut sum, mut fp) = (0usize, 0.0f64, 0usize);
     let (mut cold_tiles, mut cold_sum) = (0usize, 0.0f64);
     for (name, scene) in [
         ("Grid-1", Scene::Grid1),
@@ -93,6 +93,7 @@ fn holdout_grids_reach_mean_iou_085() {
         let r = run_scene(scene, 20..30);
         report(name, &r);
         tiles += r.warm.tiles;
+        fp += r.warm.fp;
         sum += r.warm.iou_sum;
         cold_tiles += r.cold_tiles;
         cold_sum += r.cold_iou_sum;
@@ -110,4 +111,5 @@ fn holdout_grids_reach_mean_iou_085() {
     report("Spotlight (not asserted)", &sp);
 
     assert!(mean >= 0.85, "mean IoU {mean:.4} < 0.85");
+    assert_eq!(fp, 0, "false-positive proposals over the hold-out grids");
 }

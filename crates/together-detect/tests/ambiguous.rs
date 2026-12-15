@@ -33,6 +33,13 @@ fn side_panel_with_list_rows_is_never_proposed() {
                 "seed {seed} t {t}: panel proposed {props:?}"
             );
             if t >= 3 {
+                let hint = out
+                    .regions
+                    .iter()
+                    .find(|r| iou(region_rect(r), panel) >= 0.85);
+                let hint =
+                    hint.unwrap_or_else(|| panic!("seed {seed} t {t}: panel candidate missing"));
+                assert_eq!(hint.state, RegionState::Manual);
                 assert_eq!(
                     props.len(),
                     1,
@@ -418,4 +425,84 @@ fn empty_ui_gives_no_regions() {
             assert!(out.regions.is_empty() && out.manual_required);
         }
     }
+}
+
+/// Every proposal must be the whole tile; the whole tile must be present.
+fn assert_only_whole_tile(out: &Detection, tile: Rect, ctx: &str) {
+    for r in proposals(out) {
+        assert!(
+            iou(region_rect(r), tile) >= 0.85,
+            "{ctx}: partial region proposed {:?}",
+            region_rect(r)
+        );
+    }
+    assert!(
+        out.regions
+            .iter()
+            .any(|r| iou(region_rect(r), tile) >= 0.85),
+        "{ctx}: whole tile missing from {:?}",
+        out.regions
+            .iter()
+            .map(|r| (region_rect(r), r.state))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn full_height_divider_inside_a_tile_keeps_the_whole_tile() {
+    for kind in [Divider::Line, Divider::Step] {
+        for seed in SEEDS {
+            let tile = truth(Scene::Grid1, seed)[0];
+            let mut det = Detector::new();
+            for t in 0..30 {
+                let out = push(&mut det, &divided_tile(seed, t, kind), t);
+                if t >= 3 {
+                    assert_only_whole_tile(&out, tile, &format!("{kind:?} seed {seed} t {t}"));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn inner_bordered_boxes_do_not_replace_the_outer_tile() {
+    for seed in SEEDS {
+        let tile = truth(Scene::Grid1, seed)[0];
+        let mut det = Detector::new();
+        for t in 0..30 {
+            let out = push(&mut det, &nested_boxes(seed, t), t);
+            if t >= 3 {
+                assert_only_whole_tile(&out, tile, &format!("seed {seed} t {t}"));
+            }
+        }
+    }
+}
+
+#[test]
+fn pillarboxed_video_keeps_the_whole_tile() {
+    for seed in SEEDS {
+        let mut det = Detector::new();
+        for t in 0..30 {
+            let (canvas, tile) = pillarbox(seed, t);
+            let out = push(&mut det, &canvas, t);
+            if t >= 3 {
+                assert_only_whole_tile(&out, tile, &format!("seed {seed} t {t}"));
+            }
+        }
+    }
+}
+
+#[test]
+fn repeated_timestamp_does_not_change_history() {
+    let seed = 22;
+    let mut det = Detector::new();
+    let mut last = None;
+    for t in 0..3 {
+        last = Some(push(&mut det, &render(Scene::Grid1, seed, t), t));
+    }
+    // Same timestamp again, different pixels: ignored, last detection returned.
+    let dup = push(&mut det, &render(Scene::Grid1, seed, 9), 2);
+    assert_eq!(Some(dup), last);
+    // The fourth distinct sample is still only the fourth sample of history.
+    assert!(!proposals(&push(&mut det, &render(Scene::Grid1, seed, 3), 3)).is_empty());
 }

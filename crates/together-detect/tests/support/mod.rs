@@ -409,3 +409,70 @@ pub fn match_tiles(truth: &[Rect], preds: &[Rect]) -> (usize, f64) {
     );
     best
 }
+
+// ---- ambiguous-content probes --------------------------------------------
+
+/// How the video inside the tile is divided in `divided_tile`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Divider {
+    /// A 1 px full-height line down the middle.
+    Line,
+    /// The right half is brighter (a door frame like step).
+    Step,
+}
+
+/// Grid-1 tile whose video has a full-height edge in the middle and motion on both sides.
+pub fn divided_tile(seed: u32, t: u32, kind: Divider) -> Canvas {
+    let mut c = Canvas::new();
+    let r = shifted(Scene::Grid1.tiles()[0], seed);
+    c.tile(r, radius(seed));
+    let cx = (r.0 + r.2) / 2;
+    match kind {
+        Divider::Line => c.fill_rect((cx, r.1 + 1, cx + 1, r.3 - 1), STROKE),
+        Divider::Step => c.fill_rect((cx, r.1 + 1, r.2 - 1, r.3 - 1), [70, 76, 86]),
+    }
+    let h = r.3 - r.1;
+    let span = (h - 19) as u32;
+    c.square(
+        r.0 + 10 + ((seed + 3 * t) % 50) as i32,
+        r.1 + 5 + ((seed + 2 * t) % span) as i32,
+        10,
+        SQUARE,
+    );
+    c.square(
+        cx + 10 + ((seed + 5 * t) % 50) as i32,
+        r.1 + 5 + ((seed + 3 * t) % span) as i32,
+        10,
+        SQUARE,
+    );
+    c
+}
+
+/// Outer tile (the truth) holding two bordered inner boxes with moving content.
+pub fn nested_boxes(seed: u32, t: u32) -> Canvas {
+    let mut c = Canvas::new();
+    let r = shifted(Scene::Grid1.tiles()[0], seed);
+    c.tile(r, radius(seed));
+    for (i, inner) in [(90, 50, 155, 118), (165, 50, 230, 118)]
+        .into_iter()
+        .enumerate()
+    {
+        let inner = shifted(inner, seed);
+        c.tile(inner, 0);
+        let (x, y) = moving_square(inner, seed, i, t);
+        c.square(x, y, 10, SQUARE);
+    }
+    c
+}
+
+/// Tile with a pillarboxed 4:3 video (darker, edge to edge in height) and moving content.
+pub fn pillarbox(seed: u32, t: u32) -> (Canvas, Rect) {
+    let mut c = Canvas::new();
+    let r = shifted(Scene::Grid1.tiles()[0], seed);
+    c.tile(r, radius(seed));
+    let video = (r.0 + 18, r.1 + 1, r.2 - 22, r.3 - 1);
+    c.fill_rect(video, [24, 26, 30]);
+    let (x, y) = moving_square(video, seed, 0, t);
+    c.square(x, y, 10, SQUARE);
+    (c, r)
+}

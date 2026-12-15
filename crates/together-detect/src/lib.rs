@@ -155,6 +155,7 @@ struct Sample {
 pub struct Detector {
     history: VecDeque<Sample>,
     last_ts: Option<u64>,
+    last_detection: Option<Detection>,
     size: Option<(u32, u32)>,
     generation: u64,
 }
@@ -171,6 +172,7 @@ impl Detector {
         Self {
             history: VecDeque::with_capacity(HISTORY),
             last_ts: None,
+            last_detection: None,
             size: None,
             generation: 0,
         }
@@ -185,6 +187,7 @@ impl Detector {
     pub fn reset(&mut self) {
         self.history.clear();
         self.last_ts = None;
+        self.last_detection = None;
         self.size = None;
         self.generation += 1;
     }
@@ -193,13 +196,16 @@ impl Detector {
     ///
     /// A content size change starts a new generation. A gap above 250 ms, a
     /// backwards timestamp or a frame smaller than 2 px (or with an invalid
-    /// buffer) clears the history.
+    /// buffer) clears the history. A push whose timestamp equals the previous
+    /// sample's is ignored: the history is untouched and the previous
+    /// detection is returned again.
     pub fn push(&mut self, frame: FrameRef<'_>, timestamp_ms: u64) -> Detection {
         let size = (frame.width, frame.height);
         if self.size != Some(size) {
             if self.size.is_some() {
                 self.history.clear();
                 self.last_ts = None;
+                self.last_detection = None;
                 self.generation += 1;
             }
             self.size = Some(size);
@@ -207,7 +213,13 @@ impl Detector {
         if frame.width < 2 || frame.height < 2 || !prep::frame_valid(&frame) {
             self.history.clear();
             self.last_ts = None;
+            self.last_detection = None;
             return self.detection(Vec::new());
+        }
+        if self.last_ts == Some(timestamp_ms) && !self.history.is_empty() {
+            if let Some(prev) = &self.last_detection {
+                return prev.clone();
+            }
         }
         if let Some(last) = self.last_ts {
             if timestamp_ms < last || timestamp_ms - last > MAX_GAP_MS {
@@ -235,7 +247,9 @@ impl Detector {
             .collect();
         let current = &self.history[n - 1].cands;
         let regions = scoring::evaluate(fw, fh, current, &prev, motion.as_ref(), n);
-        self.detection(regions)
+        let out = self.detection(regions);
+        self.last_detection = Some(out.clone());
+        out
     }
 
     fn detection(&self, regions: Vec<Region>) -> Detection {

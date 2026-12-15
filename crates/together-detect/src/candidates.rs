@@ -22,6 +22,10 @@ const MIN_H: i32 = 18;
 const MAX_KEEP: usize = 32;
 const NMS_IOU: f32 = 0.85;
 const SIDE_MIN: f32 = 0.5;
+/// Shortest uncovered run inside a side that counts as a gutter between tiles.
+const GUTTER_MIN: i32 = 2;
+/// Coverage slack within which the smallest corner radius is used for the gutter test.
+const RADIUS_SLACK: f32 = 0.03;
 
 /// A rectangle that passed the geometric filters, with its perimeter coverage.
 #[derive(Clone, Copy, Debug)]
@@ -84,10 +88,6 @@ impl Band {
     /// Exclusive position when the band is the bottom/right side.
     fn hi_pos(&self) -> i32 {
         self.b.max(self.a + 1)
-    }
-
-    fn mid(&self) -> i32 {
-        (self.a + self.b) / 2
     }
 }
 
@@ -251,12 +251,17 @@ fn has_flag(flags: &[u8], w: usize, h: usize, x: i32, y: i32, bit: u8) -> bool {
         && flags[y as usize * w + x as usize] & bit != 0
 }
 
+/// Edge pixel at the point or at one of its four direct neighbours.
 fn near_flag(flags: &[u8], w: usize, h: usize, x: i32, y: i32, bit: u8) -> bool {
-    (-1..=1).any(|dy| (-1..=1).any(|dx| has_flag(flags, w, h, x + dx, y + dy, bit)))
+    [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)]
+        .iter()
+        .any(|(dx, dy)| has_flag(flags, w, h, x + dx, y + dy, bit))
 }
 
-/// Perimeter coverage for corner radius `rad`: (E, weakest straight side).
-fn coverage(flags: &[u8], w: usize, h: usize, rc: IRect, rad: i32) -> (f32, f32) {
+/// Perimeter coverage for corner radius `rad`: (E, weakest straight side,
+/// longest uncovered run along a straight side).
+fn coverage(flags: &[u8], w: usize, h: usize, rc: IRect, rad: i32) -> (f32, f32, i32) {
+    let mut max_gap = 0i32;
     let mut hit = 0u32;
     let mut total = 0u32;
     let mut side_min = 1.0f32;
@@ -268,6 +273,7 @@ fn coverage(flags: &[u8], w: usize, h: usize, rc: IRect, rad: i32) -> (f32, f32)
     ];
     for (horizontal, fixed, from, to) in sides {
         let (mut sh, mut st) = (0u32, 0u32);
+        let mut run = 0i32;
         for p in from..to {
             let ok = (-1..=1).any(|d| {
                 if horizontal {
@@ -276,6 +282,12 @@ fn coverage(flags: &[u8], w: usize, h: usize, rc: IRect, rad: i32) -> (f32, f32)
                     has_flag(flags, w, h, fixed + d, p, VERT)
                 }
             });
+            if ok {
+                run = 0;
+            } else {
+                run += 1;
+                max_gap = max_gap.max(run);
+            }
             st += 1;
             sh += u32::from(ok);
         }
@@ -295,12 +307,16 @@ fn coverage(flags: &[u8], w: usize, h: usize, rc: IRect, rad: i32) -> (f32, f32)
             ((rc.r - rad) as f32, (rc.b - rad) as f32, 1.0, 1.0),
         ];
         for (cx, cy, sx, sy) in corners {
+            let mut run = 0i32;
             for k in 0..n {
                 let th = std::f32::consts::FRAC_PI_2 * k as f32 / (n - 1) as f32;
                 let px = (cx + sx * rr * th.cos()).floor() as i32;
                 let py = (cy + sy * rr * th.sin()).floor() as i32;
                 total += 1;
-                hit += u32::from(near_flag(flags, w, h, px, py, EDGE));
+                let ok = near_flag(flags, w, h, px, py, EDGE);
+                hit += u32::from(ok);
+                run = if ok { 0 } else { run + 1 };
+                max_gap = max_gap.max(run);
             }
         }
     }
@@ -309,18 +325,18 @@ fn coverage(flags: &[u8], w: usize, h: usize, rc: IRect, rad: i32) -> (f32, f32)
     } else {
         hit as f32 / total as f32
     };
-    (e, side_min)
+    (e, side_min, max_gap)
 }
 
-/// Filters of step 2.3 plus the interior-divider rule; returns the coverage.
-fn verify(
-    flags: &[u8],
-    w: usize,
-    h: usize,
-    rc: IRect,
-    hb: &[Band],
-    vb: &[Band],
-) -> Option<Candidate> {
+/// Filters of step 2.3 plus the gutter rule; returns the coverage.
+///
+/// Gutter rule: a rectangle whose perimeter has an uncovered run of at least
+/// `GUTTER_MIN` pixels (along a straight side or a corner arc), checked at
+/// every corner radius, spans or overshoots a background gap between tiles
+/// and is dropped. A rectangle with a continuous perimeter is kept even when
+/// lines or boxes inside it suggest a split, so it competes as a claimant and
+/// the overlap rule demotes everything to manual.
+fn verify(flags: &[u8], w: usize, h: usize, rc: IRect) -> Option<Candidate> {
     let (rw, rh) = (rc.w(), rc.h());
     if rc.l < 0 || rc.t < 0 || rc.r > w as i32 || rc.b > h as i32 {
         return None;
@@ -332,21 +348,8 @@ fn verify(
     if !(0.5..=2.5).contains(&aspect) {
         return None;
     }
-    // A long line crossing the interior means the box spans several tiles.
-    for b in hb {
-        let c = b.mid();
-        if c >= rc.t + 4 && c <= rc.b - 5 && (b.e.min(rc.r) - b.s.max(rc.l)) * 10 >= 9 * rw {
-            return None;
-        }
-    }
-    for b in vb {
-        let c = b.mid();
-        if c >= rc.l + 4 && c <= rc.r - 5 && (b.e.min(rc.b) - b.s.max(rc.t)) * 10 >= 9 * rh {
-            return None;
-        }
-    }
     let cap = rw.min(rh) / 4;
-    let mut best: Option<(f32, f32)> = None;
+    let mut runs: Vec<(f32, f32, i32)> = Vec::new();
     let mut last = -1;
     for rad in [0, 4, 8] {
         let rad = rad.min(cap);
@@ -354,13 +357,20 @@ fn verify(
             continue;
         }
         last = rad;
-        let (e, sm) = coverage(flags, w, h, rc, rad);
-        if best.is_none_or(|(be, _)| e > be) {
-            best = Some((e, sm));
-        }
+        runs.push(coverage(flags, w, h, rc, rad));
     }
-    let (e, side_min) = best?;
-    if side_min < SIDE_MIN {
+    let (e, side_min, _) =
+        runs.iter().copied().fold(
+            (-1.0f32, 0.0f32, 0i32),
+            |b, r| if r.0 > b.0 { r } else { b },
+        );
+    // The gutter test uses the smallest radius that is nearly as good as the
+    // best: a larger radius could hide a gutter inside its corner arcs.
+    let gap = runs
+        .iter()
+        .find(|r| r.0 >= e - RADIUS_SLACK)
+        .map_or(0, |r| r.2);
+    if side_min < SIDE_MIN || gap >= GUTTER_MIN {
         return None;
     }
     Some(Candidate { rect: rc, e })
@@ -374,32 +384,10 @@ fn merged(strict: &[Band], closed: Vec<Band>) -> Vec<Band> {
             all.push(b);
         }
     }
+    all.truncate(MAX_BANDS);
     all
 }
 
-/// A box that fully contains at least two other candidates (each at least a
-/// tenth of its area, 4 px slack) spans several tiles and is dropped.
-fn drop_composites(cands: &mut Vec<Candidate>) {
-    let rects: Vec<IRect> = cands.iter().map(|c| c.rect).collect();
-    let mut i = 0;
-    cands.retain(|_| {
-        let x = rects[i];
-        i += 1;
-        let inside = rects
-            .iter()
-            .filter(|y| {
-                **y != x
-                    && y.area() * 10 >= x.area()
-                    && y.l >= x.l - 4
-                    && y.t >= x.t - 4
-                    && y.r <= x.r + 4
-                    && y.b <= x.b + 4
-                    && y.area() < x.area()
-            })
-            .count();
-        inside < 2
-    });
-}
 fn rank_key(c: &Candidate) -> (i32, i32, i32, i64) {
     (
         -((c.e * 1000.0).round() as i32),
@@ -484,9 +472,8 @@ pub(crate) fn find_from_flags(flags: &[u8], w: usize, h: usize) -> Vec<Candidate
 
     let mut cands: Vec<Candidate> = snapped
         .into_iter()
-        .filter_map(|r| verify(flags, w, h, r, &hb, &vb))
+        .filter_map(|r| verify(flags, w, h, r))
         .collect();
-    drop_composites(&mut cands);
     cands.sort_by_key(rank_key);
     cands.truncate(MAX_KEEP);
     let mut kept: Vec<Candidate> = Vec::new();
