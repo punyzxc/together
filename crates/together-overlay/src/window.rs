@@ -161,6 +161,12 @@ unsafe extern "system" fn card_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
         }
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        // R-08: a display change is one of the few events that may reorder topmost windows, so
+        // z-order is refreshed here (and on creation / explicit calls), never from a timer.
+        WM_DISPLAYCHANGE => {
+            reassert_topmost(hwnd);
+            LRESULT(0)
+        }
         WM_ERASEBKGND => LRESULT(1),
         WM_GETMINMAXINFO => {
             let mm = lp.0 as *mut MINMAXINFO;
@@ -275,6 +281,8 @@ pub(crate) fn create_card_window(
         )?;
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, Arc::into_raw(shared.clone()) as isize);
         strip_dwm_decoration(hwnd);
+        // R-08: explicit topmost placement without activation on creation.
+        reassert_topmost(hwnd);
         Ok(hwnd)
     }
 }
@@ -327,6 +335,19 @@ pub(crate) fn reassert_topmost(hwnd: HWND) {
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
         );
     }
+}
+
+/// Best-effort exclusion of one card from screen capture (R-09): applies
+/// `WDA_EXCLUDEFROMCAPTURE` or `WDA_NONE`. Returns the failure `HRESULT` on error; success
+/// does not prove that every capture path honours it.
+pub(crate) fn set_capture_exclusion(hwnd: HWND, excluded: bool) -> std::result::Result<(), i32> {
+    let affinity = if excluded {
+        WDA_EXCLUDEFROMCAPTURE
+    } else {
+        WDA_NONE
+    };
+    // SAFETY: SetWindowDisplayAffinity on our own window from its owner thread.
+    unsafe { SetWindowDisplayAffinity(hwnd, affinity) }.map_err(|e| e.code().0)
 }
 
 pub(crate) fn destroy(hwnd: HWND) {
