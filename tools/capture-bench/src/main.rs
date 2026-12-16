@@ -1,7 +1,7 @@
 //! capture-bench: runs capture + overlay scenarios entirely OFF-SCREEN against an own test
 //! source and verifies by reading back each card's back buffer (no screenshots, no frames on disk).
 //!
-//! Usage: `capture-bench run [--metrics-secs N]` (orchestrator), `capture-bench adapters [--pid N]... [--watch SECS]`
+//! Usage: `capture-bench run [--metrics-secs N]` (orchestrator), `capture-bench adapters [--pid N]... [--sample-ms N] [--watch SECS]`
 //! (GPU adapter report) or `capture-bench source ...` (internal).
 
 use capture_bench::{scenarios, source};
@@ -37,9 +37,14 @@ fn main() {
         }
         Some("adapters") => {
             use capture_bench::adapters as ad;
-            let (watch, pids) = match (ad::parse_watch(&args), ad::parse_pids(&args)) {
-                (Ok(w), Ok(p)) => (w, p),
-                (Err(e), _) | (_, Err(e)) => {
+            let parsed = (
+                ad::parse_watch(&args),
+                ad::parse_pids(&args),
+                ad::parse_sample_ms(&args),
+            );
+            let (watch, pids, sample_ms) = match parsed {
+                (Ok(w), Ok(p), Ok(m)) => (w, p, m),
+                (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => {
                     eprintln!("ERROR: {e}");
                     std::process::exit(2);
                 }
@@ -48,7 +53,7 @@ fn main() {
             unsafe {
                 let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             }
-            match ad::collect(&pids) {
+            match ad::collect(&pids, sample_ms) {
                 Ok(r) => print!("{}", ad::format_report(&r)),
                 Err(e) => {
                     eprintln!("ERROR: {e}");
@@ -89,7 +94,7 @@ fn main() {
             }
         }
         _ => {
-            eprintln!("usage: capture-bench run [--metrics-secs N] | adapters [--pid N]... [--watch SECS]");
+            eprintln!("usage: capture-bench run [--metrics-secs N] | adapters [--pid N]... [--sample-ms N] [--watch SECS]");
             std::process::exit(64);
         }
     }

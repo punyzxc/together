@@ -6,7 +6,7 @@
 //! The report prints LUIDs, vendor ids, VRAM, desktop rects, "dwm"/"pid N" and engine types.
 //! It never prints adapter names, monitor device names, other process names or window titles.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::time::Duration;
 use together_capture::GpuDevice;
@@ -19,8 +19,19 @@ use windows::Win32::Graphics::Dxgi::{
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
-use windows::Win32::System::Performance::{PdhEnumObjectItemsW, PDH_MORE_DATA, PERF_DETAIL_WIZARD};
+use windows::Win32::System::Performance::{
+    PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhEnumObjectItemsW,
+    PdhGetFormattedCounterValue, PdhOpenQueryW, PDH_FMT_COUNTERVALUE, PDH_FMT_DOUBLE, PDH_HCOUNTER,
+    PDH_HQUERY, PDH_MORE_DATA, PERF_DETAIL_WIZARD,
+};
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+
+/// Summed utilization (percent) above which a process counts as busy on an adapter.
+pub const BUSY_THRESHOLD: f64 = 0.5;
+/// Bounds and default of `--sample-ms`.
+pub const SAMPLE_MS_MIN: u64 = 200;
+pub const SAMPLE_MS_MAX: u64 = 5000;
+pub const SAMPLE_MS_DEFAULT: u64 = 1000;
 
 /// Upper bound for `--watch`.
 pub const WATCH_MAX_SECS: u64 = 3600;
@@ -55,6 +66,8 @@ pub struct AdapterInfo {
 /// One parsed "GPU Engine" instance name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EngineInstance {
+    /// The full instance name, as the counters spell it (no process name inside).
+    pub name: String,
     pub pid: u32,
     pub luid: Luid,
     pub engtype: String,
@@ -66,6 +79,16 @@ pub struct EngineUse {
     pub engtype: String,
 }
 
+/// Measured utilization of one process on one adapter, summed over its engine instances.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LuidLoad {
+    pub luid: Luid,
+    /// All engine types, percent.
+    pub total: f64,
+    /// The `3D` engines only, percent.
+    pub d3: f64,
+}
+
 /// GPU usage of one process: `dwm` or a user-given pid.
 #[derive(Debug, Clone)]
 pub struct ProcessGpu {
@@ -74,6 +97,8 @@ pub struct ProcessGpu {
     /// `None` when the process was not found (only possible for dwm).
     pub pid: Option<u32>,
     pub engines: Vec<EngineUse>,
+    /// One entry per adapter the process has engine instances on (0.0 when idle).
+    pub loads: Vec<LuidLoad>,
 }
 
 #[derive(Debug, Clone)]
@@ -85,13 +110,22 @@ pub struct AdapterReport {
     pub factory7_available: bool,
     /// Set when the PDH "GPU Engine" object could not be enumerated.
     pub pdh_error: Option<String>,
+    /// Interval between the two utilization samples.
+    pub sample_ms: u64,
     pub processes: Vec<ProcessGpu>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
+    /// Busy only on the chosen adapter.
     Yes,
+    /// Busy only on other hardware adapters.
     No,
+    /// Busy on the chosen adapter and on another one.
+    Mixed,
+    /// Has engine instances, but nothing was busy during the sample.
+    Idle,
+    /// No instances, no chosen adapter, or counters unavailable.
     Unknown,
 }
 
@@ -100,6 +134,8 @@ impl Verdict {
         match self {
             Verdict::Yes => "yes",
             Verdict::No => "no",
+            Verdict::Mixed => "mixed",
+            Verdict::Idle => "idle",
             Verdict::Unknown => "unknown",
         }
     }
@@ -110,25 +146,40 @@ pub fn format_luid(l: Luid) -> String {
     format!("0x{:08X}_0x{:08X}", l.high as u32, l.low)
 }
 
-/// Whether a process sits on the chosen adapter. Engines on `software` adapters (WARP) are
-/// ignored, since DWM and others touch them without rendering there. `Unknown` without a
-/// chosen adapter or without hardware engine activity; `Yes` only when every hardware
-/// adapter the process uses is the chosen one.
-pub fn same_gpu(chosen: Option<Luid>, used: &[EngineUse], software: &[Luid]) -> Verdict {
+/// Splits the busy hardware load of a process into (chosen adapter, other hardware adapters).
+/// Loads on `software` adapters (WARP) are ignored; values at or below [`BUSY_THRESHOLD`] count
+/// as zero.
+pub fn busy_split(chosen: Luid, loads: &[(Luid, f64)], software: &[Luid]) -> (f64, f64) {
+    let mut on = 0.0;
+    let mut other = 0.0;
+    for &(l, v) in loads {
+        if software.contains(&l) || v <= BUSY_THRESHOLD {
+            continue;
+        }
+        if l == chosen {
+            on += v;
+        } else {
+            other += v;
+        }
+    }
+    (on, other)
+}
+
+/// Whether a process works on the chosen adapter, decided from MEASURED utilization: an
+/// engine instance that merely exists proves nothing. `loads` has one `(adapter, summed
+/// percent)` entry per adapter the process has instances on.
+pub fn same_gpu(chosen: Option<Luid>, loads: &[(Luid, f64)], software: &[Luid]) -> Verdict {
     let Some(c) = chosen else {
         return Verdict::Unknown;
     };
-    let hw: Vec<&EngineUse> = used
-        .iter()
-        .filter(|e| !software.contains(&e.luid))
-        .collect();
-    if hw.is_empty() {
+    if loads.iter().all(|(l, _)| software.contains(l)) {
         return Verdict::Unknown;
     }
-    if hw.iter().all(|e| e.luid == c) {
-        Verdict::Yes
-    } else {
-        Verdict::No
+    match busy_split(c, loads, software) {
+        (on, other) if on > 0.0 && other > 0.0 => Verdict::Mixed,
+        (on, _) if on > 0.0 => Verdict::Yes,
+        (_, other) if other > 0.0 => Verdict::No,
+        _ => Verdict::Idle,
     }
 }
 
@@ -143,6 +194,7 @@ pub fn parse_engine_instance(s: &str) -> Option<EngineInstance> {
         return None;
     }
     Some(EngineInstance {
+        name: s.to_string(),
         pid: pid.parse().ok()?,
         luid: Luid {
             high: u32::from_str_radix(hi, 16).ok()? as i32,
@@ -166,27 +218,67 @@ pub fn engines_for_pid(instances: &[EngineInstance], pid: u32) -> Vec<EngineUse>
         .collect()
 }
 
+/// Sums utilization of `pid`'s instances per adapter. Instances without a sample count as 0.
+pub fn loads_for_pid(
+    instances: &[EngineInstance],
+    pid: u32,
+    util: &HashMap<String, f64>,
+) -> Vec<LuidLoad> {
+    let mut out: Vec<LuidLoad> = Vec::new();
+    for i in instances.iter().filter(|i| i.pid == pid) {
+        let v = util.get(&i.name).copied().unwrap_or(0.0);
+        let d3 = if i.engtype == "3D" { v } else { 0.0 };
+        match out.iter_mut().find(|l| l.luid == i.luid) {
+            Some(l) => {
+                l.total += v;
+                l.d3 += d3;
+            }
+            None => out.push(LuidLoad {
+                luid: i.luid,
+                total: v,
+                d3,
+            }),
+        }
+    }
+    out.sort_by_key(|l| l.luid);
+    out
+}
+
 /// Builds the per-process section (dwm first, then the given pids). Pure.
 pub fn build_processes(
     dwm_pid: Option<u32>,
     pids: &[u32],
     instances: &[EngineInstance],
+    util: &HashMap<String, f64>,
 ) -> Vec<ProcessGpu> {
-    let mut v = vec![ProcessGpu {
-        label: "dwm".into(),
-        pid: dwm_pid,
-        engines: dwm_pid
+    let make = |label: String, pid: Option<u32>| ProcessGpu {
+        label,
+        pid,
+        engines: pid
             .map(|p| engines_for_pid(instances, p))
             .unwrap_or_default(),
-    }];
+        loads: pid
+            .map(|p| loads_for_pid(instances, p, util))
+            .unwrap_or_default(),
+    };
+    let mut v = vec![make("dwm".into(), dwm_pid)];
     for &p in pids {
-        v.push(ProcessGpu {
-            label: format!("pid {p}"),
-            pid: Some(p),
-            engines: engines_for_pid(instances, p),
-        });
+        v.push(make(format!("pid {p}"), Some(p)));
     }
     v
+}
+
+/// Parses `--sample-ms <N>`; the value is clamped to 200..=5000, default 1000.
+pub fn parse_sample_ms(args: &[String]) -> Result<u64, String> {
+    let vals = values_of(args, "--sample-ms")?;
+    match vals.as_slice() {
+        [] => Ok(SAMPLE_MS_DEFAULT),
+        [v] => v
+            .parse::<u64>()
+            .map(|n| n.clamp(SAMPLE_MS_MIN, SAMPLE_MS_MAX))
+            .map_err(|_| format!("--sample-ms: '{v}' is not a whole number of milliseconds")),
+        _ => Err("--sample-ms given more than once".into()),
+    }
 }
 
 /// `--watch` value after validation.
@@ -315,6 +407,12 @@ pub fn format_report(r: &AdapterReport) -> String {
             "GPU Engine counters unavailable ({e}): per-process adapters are unknown."
         );
     }
+    let software: Vec<Luid> = r
+        .adapters
+        .iter()
+        .filter(|a| a.software && !a.unreadable)
+        .map(|a| a.luid)
+        .collect();
     for p in &r.processes {
         if r.pdh_error.is_some() {
             let _ = writeln!(s, "{}: unknown (counters unavailable)", p.label);
@@ -327,38 +425,60 @@ pub fn format_report(r: &AdapterReport) -> String {
                 p.label
             );
         } else {
-            let luids: BTreeSet<Luid> = p.engines.iter().map(|e| e.luid).collect();
-            for l in luids {
+            for l in &p.loads {
                 let _ = writeln!(
                     s,
-                    "{}: luid={} engines={}",
+                    "{}: luid={} busy={:.1}% (3D {:.1}%) engines={}{}",
                     p.label,
-                    format_luid(l),
-                    engtypes(&p.engines, l)
+                    format_luid(l.luid),
+                    l.total,
+                    l.d3,
+                    engtypes(&p.engines, l.luid),
+                    if software.contains(&l.luid) {
+                        " [software, ignored]"
+                    } else {
+                        ""
+                    }
                 );
             }
         }
     }
     if !r.processes.is_empty() {
-        let software: Vec<Luid> = r
-            .adapters
-            .iter()
-            .filter(|a| a.software && !a.unreadable)
-            .map(|a| a.luid)
-            .collect();
         let parts: Vec<String> = r
             .processes
             .iter()
             .map(|p| {
+                let loads: Vec<(Luid, f64)> = p.loads.iter().map(|l| (l.luid, l.total)).collect();
                 let v = if r.pdh_error.is_some() {
                     Verdict::Unknown
                 } else {
-                    same_gpu(r.chosen, &p.engines, &software)
+                    same_gpu(r.chosen, &loads, &software)
                 };
-                format!("{}={}", p.label, v.as_str())
+                let mut t = format!("{}={}", p.label, v.as_str());
+                if let (Verdict::Mixed, Some(c)) = (v, r.chosen) {
+                    let (on, other) = busy_split(c, &loads, &software);
+                    let _ = write!(t, "(chosen {on:.1}% other {other:.1}%)");
+                }
+                t
             })
             .collect();
         let _ = writeln!(s, "same GPU: {}", parts.join(" "));
+        if r.processes
+            .iter()
+            .any(|p| p.pid.is_some() && !p.engines.is_empty())
+            && r.processes.iter().any(|p| {
+                p.pid.is_some()
+                    && !p.engines.is_empty()
+                    && p.loads.iter().all(|l| l.total <= BUSY_THRESHOLD)
+            })
+        {
+            let _ = writeln!(
+                s,
+                "idle = instances exist but nothing was busy during the {} ms sample; retry while \
+                 the call shows video.",
+                r.sample_ms
+            );
+        }
     }
     if r.factory7_available {
         let _ = writeln!(
@@ -385,7 +505,7 @@ pub fn format_report(r: &AdapterReport) -> String {
 
 /// Enumerates adapters, creates the default capture device to learn its LUID, and reads
 /// per-process GPU Engine instances for dwm and `pids`.
-pub fn collect(pids: &[u32]) -> Result<AdapterReport, String> {
+pub fn collect(pids: &[u32], sample_ms: u64) -> Result<AdapterReport, String> {
     // SAFETY: DXGI factory creation and enumeration; every COM object used below is owned by
     // this scope and the out-parameters are written by DXGI before being read.
     let (adapters, factory7_available) = unsafe {
@@ -445,14 +565,73 @@ pub fn collect(pids: &[u32]) -> Result<AdapterReport, String> {
         ),
         Err(e) => (Vec::new(), Some(e)),
     };
-    let processes = build_processes(find_pid_by_exe("dwm.exe"), pids, &instances);
+    let dwm_pid = find_pid_by_exe("dwm.exe");
+    let wanted: Vec<String> = instances
+        .iter()
+        .filter(|i| Some(i.pid) == dwm_pid || pids.contains(&i.pid))
+        .map(|i| i.name.clone())
+        .collect();
+    let util = if wanted.is_empty() || pdh_error.is_some() {
+        HashMap::new()
+    } else {
+        sample_utilization(&wanted, sample_ms).unwrap_or_default()
+    };
+    let processes = build_processes(dwm_pid, pids, &instances, &util);
     Ok(AdapterReport {
         adapters,
         chosen,
         factory7_available,
         pdh_error,
+        sample_ms,
         processes,
     })
+}
+
+/// Two-sample `\GPU Engine(<instance>)\Utilization Percentage` for the given instance names.
+/// Rate counters need two collections, `sample_ms` apart. Instances that vanish or fail to
+/// format are left out. Only instance names and numbers are handled.
+pub fn sample_utilization(
+    names: &[String],
+    sample_ms: u64,
+) -> Result<HashMap<String, f64>, String> {
+    // SAFETY: the query handle is opened, used and closed here; every counter handle belongs
+    // to that query and is only read before the query is closed.
+    unsafe {
+        let mut q = PDH_HQUERY::default();
+        let st = PdhOpenQueryW(PCWSTR::null(), 0, &mut q);
+        if st != 0 {
+            return Err(format!("PDH error 0x{st:08X}"));
+        }
+        let mut counters: Vec<(&String, PDH_HCOUNTER)> = Vec::new();
+        for n in names {
+            let path: Vec<u16> = format!("\\GPU Engine({n})\\Utilization Percentage\0")
+                .encode_utf16()
+                .collect();
+            let mut c = PDH_HCOUNTER::default();
+            if PdhAddEnglishCounterW(q, PCWSTR(path.as_ptr()), 0, &mut c) == 0 {
+                counters.push((n, c));
+            }
+        }
+        let mut out = HashMap::new();
+        let st1 = PdhCollectQueryData(q);
+        std::thread::sleep(Duration::from_millis(sample_ms));
+        let st2 = PdhCollectQueryData(q);
+        if st1 == 0 && st2 == 0 {
+            for (n, c) in counters {
+                let mut v = PDH_FMT_COUNTERVALUE::default();
+                if PdhGetFormattedCounterValue(c, PDH_FMT_DOUBLE, None, &mut v) == 0
+                    && v.CStatus == 0
+                {
+                    out.insert(n.clone(), v.Anonymous.doubleValue);
+                }
+            }
+        }
+        let _ = PdhCloseQuery(q);
+        if st1 != 0 || st2 != 0 {
+            return Err("PDH sample failed".into());
+        }
+        Ok(out)
+    }
 }
 
 fn chosen_luid() -> Option<Luid> {
@@ -597,13 +776,6 @@ mod tests {
         Luid { high, low }
     }
 
-    fn eu(l: Luid, t: &str) -> EngineUse {
-        EngineUse {
-            luid: l,
-            engtype: t.into(),
-        }
-    }
-
     fn fake(chosen: Option<Luid>, f7: bool) -> AdapterReport {
         AdapterReport {
             adapters: vec![
@@ -640,6 +812,7 @@ mod tests {
             chosen,
             factory7_available: f7,
             pdh_error: None,
+            sample_ms: 1000,
             processes: vec![],
         }
     }
@@ -718,10 +891,11 @@ mod tests {
     }
 
     #[test]
-    fn groups_engines_per_pid() {
+    fn groups_engines_and_sums_utilization_per_pid() {
         let names = [
             "pid_7_luid_0x00000000_0x0000000A_phys_0_eng_0_engtype_3D",
             "pid_7_luid_0x00000000_0x0000000A_phys_0_eng_1_engtype_3D",
+            "pid_7_luid_0x00000000_0x0000000A_phys_0_eng_2_engtype_Copy",
             "pid_7_luid_0x00000000_0x0000000B_phys_0_eng_0_engtype_Copy",
             "pid_8_luid_0x00000000_0x0000000A_phys_0_eng_0_engtype_3D",
         ];
@@ -729,46 +903,128 @@ mod tests {
             .iter()
             .filter_map(|n| parse_engine_instance(n))
             .collect();
-        let e = engines_for_pid(&inst, 7);
-        assert_eq!(e.len(), 2);
+        assert_eq!(engines_for_pid(&inst, 7).len(), 3);
+        let mut util = HashMap::new();
+        util.insert(names[0].to_string(), 10.0);
+        util.insert(names[1].to_string(), 1.0);
+        util.insert(names[2].to_string(), 1.4);
+        util.insert(names[4].to_string(), 5.0);
+        let loads = loads_for_pid(&inst, 7, &util);
+        assert_eq!(loads.len(), 2);
+        assert!((loads[0].total - 12.4).abs() < 1e-9);
+        assert!((loads[0].d3 - 11.0).abs() < 1e-9);
+        assert_eq!(loads[1].total, 0.0);
+
         let mut r = fake(Some(lu(0, 0xA)), true);
-        r.processes = build_processes(Some(8), &[7, 99], &inst);
+        r.processes = build_processes(Some(8), &[7, 99], &inst, &util);
         let out = format_report(&r);
-        assert!(out.contains("pid 7: luid=0x00000000_0x0000000A engines=3D"));
-        assert!(out.contains("pid 7: luid=0x00000000_0x0000000B engines=Copy"));
+        assert!(
+            out.contains("pid 7: luid=0x00000000_0x0000000A busy=12.4% (3D 11.0%) engines=3D,Copy")
+        );
+        assert!(out.contains("pid 7: luid=0x00000000_0x0000000B busy=0.0% (3D 0.0%) engines=Copy"));
         assert!(out.contains(
             "no GPU engine activity seen for pid 99 (it may not be rendering right now)"
         ));
-        assert!(out.contains("same GPU: dwm=yes pid 7=no pid 99=unknown"));
+        assert!(out.contains("same GPU: dwm=yes pid 7=yes pid 99=unknown"));
     }
 
     #[test]
-    fn same_gpu_decision() {
+    fn same_gpu_decision_from_measured_load() {
         let c = lu(0, 1);
         let other = lu(0, 2);
-        assert_eq!(same_gpu(Some(c), &[eu(c, "3D")], &[]), Verdict::Yes);
+        let warp = lu(1, 9);
+        assert_eq!(same_gpu(Some(c), &[(c, 12.0)], &[]), Verdict::Yes);
+        assert_eq!(same_gpu(Some(c), &[(other, 12.0)], &[]), Verdict::No);
         assert_eq!(
-            same_gpu(Some(c), &[eu(c, "3D"), eu(other, "Copy")], &[]),
-            Verdict::No
+            same_gpu(Some(c), &[(c, 12.0), (other, 3.0)], &[]),
+            Verdict::Mixed
         );
-        assert_eq!(same_gpu(Some(c), &[eu(other, "3D")], &[]), Verdict::No);
-        assert_eq!(same_gpu(Some(c), &[], &[]), Verdict::Unknown);
-        assert_eq!(same_gpu(None, &[eu(c, "3D")], &[]), Verdict::Unknown);
-        // Software (WARP) activity is ignored.
         assert_eq!(
-            same_gpu(Some(c), &[eu(c, "3D"), eu(other, "3D")], &[other]),
+            same_gpu(Some(c), &[(c, 0.0), (other, 0.2)], &[]),
+            Verdict::Idle
+        );
+        assert_eq!(same_gpu(Some(c), &[(c, 0.5)], &[]), Verdict::Idle);
+        assert_eq!(same_gpu(Some(c), &[], &[]), Verdict::Unknown);
+        assert_eq!(same_gpu(None, &[(c, 50.0)], &[]), Verdict::Unknown);
+        // Hybrid: instances on both hardware adapters, load on only one of them.
+        assert_eq!(
+            same_gpu(Some(c), &[(c, 8.0), (other, 0.0)], &[]),
             Verdict::Yes
         );
         assert_eq!(
-            same_gpu(Some(c), &[eu(other, "3D")], &[other]),
+            same_gpu(Some(c), &[(c, 0.0), (other, 8.0)], &[]),
+            Verdict::No
+        );
+        // Software (WARP) load is ignored; only-software means unknown.
+        assert_eq!(
+            same_gpu(Some(c), &[(c, 3.0), (warp, 90.0)], &[warp]),
+            Verdict::Yes
+        );
+        assert_eq!(
+            same_gpu(Some(c), &[(warp, 90.0)], &[warp]),
             Verdict::Unknown
         );
+        let (on, off) = busy_split(c, &[(c, 3.0), (other, 4.0), (warp, 9.0)], &[warp]);
+        assert_eq!((on, off), (3.0, 4.0));
+    }
+
+    #[test]
+    fn mixed_verdict_prints_both_percentages() {
+        let names = [
+            "pid_7_luid_0x00000000_0x0000000A_phys_0_eng_0_engtype_3D",
+            "pid_7_luid_0x00000000_0x0000000B_phys_0_eng_0_engtype_3D",
+        ];
+        let inst: Vec<_> = names
+            .iter()
+            .filter_map(|n| parse_engine_instance(n))
+            .collect();
+        let mut util = HashMap::new();
+        util.insert(names[0].to_string(), 12.0);
+        util.insert(names[1].to_string(), 3.0);
+        let mut r = fake(Some(lu(0, 0xA)), true);
+        r.processes = build_processes(None, &[7], &inst, &util);
+        let out = format_report(&r);
+        assert!(
+            out.contains("pid 7=mixed(chosen 12.0% other 3.0%)"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn idle_verdict_asks_for_a_retry() {
+        let names = ["pid_7_luid_0x00000000_0x0000000A_phys_0_eng_0_engtype_3D"];
+        let inst: Vec<_> = names
+            .iter()
+            .filter_map(|n| parse_engine_instance(n))
+            .collect();
+        let mut r = fake(Some(lu(0, 0xA)), true);
+        r.processes = build_processes(None, &[7], &inst, &HashMap::new());
+        let out = format_report(&r);
+        assert!(out.contains("pid 7=idle"));
+        assert!(out.contains("retry while the call shows video"));
+    }
+
+    #[test]
+    fn parses_sample_ms_argument() {
+        assert_eq!(parse_sample_ms(&args(&["adapters"])).unwrap(), 1000);
+        assert_eq!(
+            parse_sample_ms(&args(&["--sample-ms", "500"])).unwrap(),
+            500
+        );
+        assert_eq!(parse_sample_ms(&args(&["--sample-ms", "1"])).unwrap(), 200);
+        assert_eq!(
+            parse_sample_ms(&args(&["--sample-ms", "999999"])).unwrap(),
+            5000
+        );
+        assert!(parse_sample_ms(&args(&["--sample-ms"])).is_err());
+        assert!(parse_sample_ms(&args(&["--sample-ms", "x"])).is_err());
+        assert!(parse_sample_ms(&args(&["--sample-ms", "-5"])).is_err());
     }
 
     #[test]
     fn missing_dwm_and_unavailable_counters_are_reported() {
         let mut r = fake(Some(lu(0, 1)), true);
-        r.processes = build_processes(None, &[], &[]);
+        r.processes = build_processes(None, &[], &[], &HashMap::new());
         let out = format_report(&r);
         assert!(out.contains("dwm: process not found"));
         assert!(out.contains("same GPU: dwm=unknown"));

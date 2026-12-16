@@ -12,7 +12,7 @@ fn real_report_has_one_chosen_and_no_names() {
         println!("SKIPPED: no usable hardware device ({e})");
         return;
     }
-    let report = collect(&[]).expect("enumeration");
+    let report = collect(&[], 200).expect("enumeration");
     assert!(!report.adapters.is_empty());
     let out = format_report(&report);
     assert_eq!(out.matches("[CHOSEN").count(), 1, "output:\n{out}");
