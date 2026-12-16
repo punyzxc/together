@@ -280,6 +280,10 @@ impl Engine {
                                 f(sid, EngineEvent::ContentSize(c));
                             }
                         }
+                        // Blank-content (#94) and frozen-source (#162) hints are not shown
+                        // in the UI yet.
+                        CaptureEvent::ContentStateChanged(_)
+                        | CaptureEvent::FreezeStateChanged(_) => {}
                     }
                 }
             })

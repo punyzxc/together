@@ -12,7 +12,7 @@ mod window;
 
 pub use gfx::Readback;
 pub use host::{
-    CardBounds, CardConfig, CardHandle, FpsCap, FrameInput, FrameSlot, OverlayError, OverlayHost,
-    Result,
+    CardBounds, CardConfig, CardHandle, FpsCap, FrameInput, FrameSlot, OverlayError, OverlayEvent,
+    OverlayHost, Result,
 };
 pub use window::MIN_CARD_SIZE;
