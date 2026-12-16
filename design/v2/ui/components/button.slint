@@ -1,0 +1,124 @@
+import { Theme, Motion } from "../tokens.slint";
+import { Icons } from "../icons.slint";
+import { DemoState } from "state.slint";
+import { Icon } from "icon.slint";
+
+export enum ButtonKind { primary, secondary, ghost, danger }
+export enum ButtonSize { small, medium, large }
+
+export component Button inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> has-icon: false;
+    in property <ButtonKind> kind: ButtonKind.secondary;
+    in property <ButtonSize> size: ButtonSize.medium;
+    in property <bool> enabled: true;
+    in property <bool> loading: false;
+    in property <DemoState> demo: DemoState.none;
+    callback clicked();
+
+    property <bool> live: enabled && !loading;
+    property <bool> hovered: live && (ta.has-hover || demo == DemoState.hover);
+    property <bool> pressed: live && (ta.pressed || demo == DemoState.pressed);
+    property <bool> focused: enabled && (fs.has-focus || demo == DemoState.focus);
+    property <color> label-color: !enabled ? Theme.text-disabled
+        : kind == ButtonKind.primary ? Theme.on-accent
+        : kind == ButtonKind.danger ? Theme.on-danger
+        : Theme.text-primary;
+
+    height: size == ButtonSize.small ? Theme.control-sm : size == ButtonSize.large ? Theme.control-lg : Theme.control-md;
+    horizontal-stretch: 0;
+    border-radius: Theme.radius-sm;
+    border-width: kind == ButtonKind.secondary ? Theme.border-width : 0;
+    border-color: Theme.border;
+    background: !enabled ? (kind == ButtonKind.ghost ? transparent : Theme.hover-layer)
+        : kind == ButtonKind.primary ? (pressed ? Theme.accent-pressed : hovered ? Theme.accent-hover : Theme.accent)
+        : kind == ButtonKind.danger ? (pressed ? Theme.danger : hovered ? Theme.danger-hover : Theme.danger)
+        : kind == ButtonKind.secondary ? (pressed ? Theme.neutral-fill-pressed : hovered ? Theme.neutral-fill-hover : Theme.neutral-fill)
+        : (pressed ? Theme.pressed-layer : hovered ? Theme.hover-layer : transparent);
+    animate background { duration: Motion.dur-fast; easing: Motion.ease-color; }
+
+    accessible-role: button;
+    accessible-label: text;
+    accessible-enabled: enabled;
+
+    fs := FocusScope { enabled: root.enabled; }
+
+    HorizontalLayout {
+        padding-left: size == ButtonSize.small ? Theme.space-2 + 2px : Theme.space-3 + 2px;
+        padding-right: self.padding-left;
+        spacing: Theme.space-2 - 2px;
+        alignment: center;
+        if root.loading: Icon {
+            source: Icons.loader-circle;
+            tint: root.label-color;
+            rotation: Theme.reduced-motion ? 0deg : mod(animation-tick() / 1ms, 900) / 900 * 360deg;
+        }
+        if root.has-icon && !root.loading: Icon { source: root.icon; tint: root.label-color; }
+        if root.text != "": Text {
+            text: root.text;
+            font-family: Theme.font;
+            font-size: root.size == ButtonSize.large ? Theme.text-body : Theme.text-small;
+            font-weight: Theme.weight-medium;
+            color: root.label-color;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        enabled: root.live;
+        mouse-cursor: root.live ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+
+    if root.focused: Rectangle {
+        x: -3px; y: -3px;
+        width: root.width + 6px; height: root.height + 6px;
+        border-radius: root.border-radius + 3px;
+        border-width: Theme.focus-width;
+        border-color: Theme.focus-ring;
+    }
+}
+
+// Square icon-only button (toolbars, list actions). Needs a tooltip in the app.
+export component IconButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;          // accessible name and tooltip text
+    in property <bool> enabled: true;
+    in property <bool> checked: false;   // toggled state (e.g. Закрепить)
+    in property <bool> small: false;
+    in property <DemoState> demo: DemoState.none;
+    callback clicked();
+
+    property <bool> hovered: enabled && (ta.has-hover || demo == DemoState.hover);
+    property <bool> pressed: enabled && (ta.pressed || demo == DemoState.pressed);
+    property <bool> focused: enabled && (fs.has-focus || demo == DemoState.focus);
+
+    width: small ? Theme.control-sm : Theme.control-md;
+    height: self.width;
+    border-radius: Theme.radius-sm;
+    background: checked ? Theme.accent-subtle : pressed ? Theme.pressed-layer : hovered ? Theme.hover-layer : transparent;
+    animate background { duration: Motion.dur-fast; easing: Motion.ease-color; }
+    accessible-role: button;
+    accessible-label: label;
+
+    fs := FocusScope { enabled: root.enabled; }
+    Image {
+        source: root.icon;
+        width: Theme.icon-sm; height: Theme.icon-sm;
+        colorize: !root.enabled ? Theme.text-disabled : root.checked ? Theme.accent
+            : (root.hovered || root.pressed) ? Theme.text-primary : Theme.text-secondary;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    if root.focused: Rectangle {
+        x: -2px; y: -2px;
+        width: root.width + 4px; height: root.height + 4px;
+        border-radius: root.border-radius + 2px;
+        border-width: Theme.focus-width;
+        border-color: Theme.focus-ring;
+    }
+}

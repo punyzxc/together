@@ -1,0 +1,69 @@
+# cargo-deny policy for Together (task T-45).
+# Run: cargo deny check licenses bans sources   (and: cargo deny check advisories)
+# Format: cargo-deny 0.18+ (version 2 of [advisories] and [licenses]).
+
+[graph]
+# Together is Windows-only; do not check dependencies of other platforms.
+targets = ["x86_64-pc-windows-msvc"]
+
+[advisories]
+version = 2
+# Advisory DB is fetched from the RustSec repository; needs network.
+ignore = []
+
+[licenses]
+version = 2
+confidence-threshold = 0.9
+unused-allowed-license = "allow" # list is a forward-looking policy (Slint, fonts, BSD not in tree yet)
+unused-license-exception = "allow"
+# Workspace crates are publish = false and carry no license field.
+private = { ignore = true }
+allow = [
+  "MIT",          # most of the ecosystem (windows-rs, serde)
+  "Apache-2.0",   # most of the ecosystem, often as "MIT OR Apache-2.0"
+  "BSD-2-Clause", # small utility crates
+  "BSD-3-Clause", # small utility crates
+  "ISC",          # small utility crates
+  "Zlib",         # compression / small utility crates
+  "Unicode-3.0",  # unicode-ident and ICU data tables
+  "Unicode-DFS-2016", # older unicode data crates
+  "OFL-1.1",      # fonts bundled via Slint/Inter (fonts only, never code)
+]
+# Slint is "GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR
+# LicenseRef-Slint-Software-3.0" (verified in slint 1.19.1 Cargo.toml).
+# Together uses the Royalty-free-2.0 option, NOT GPL-3.0 (GPL is deliberately
+# not allowed). Royalty-free-2.0 obligation: show the AboutSlint widget on the
+# About screen. See docs/release.md.
+# Slint is not in the workspace tree yet (the app crate is not merged); once it
+# is, the cargo-deny `exceptions` entry below applies only to the slint crates.
+exceptions = [
+  { allow = ["LicenseRef-Slint-Royalty-free-2.0"], crate = "slint" },
+  { allow = ["LicenseRef-Slint-Royalty-free-2.0"], crate = "slint-build" },
+  { allow = ["LicenseRef-Slint-Royalty-free-2.0"], crate = "slint-macros" },
+  { allow = ["LicenseRef-Slint-Royalty-free-2.0"], crate = "i-slint-core" },
+  { allow = ["LicenseRef-Slint-Royalty-free-2.0"], crate = "i-slint-backend-selector" },
+  { allow = ["LicenseRef-Slint-Royalty-free-2.0"], crate = "i-slint-backend-winit" },
+  { allow = ["LicenseRef-Slint-Royalty-free-2.0"], crate = "i-slint-renderer-skia" },
+  { allow = ["LicenseRef-Slint-Royalty-free-2.0"], crate = "i-slint-renderer-femtovg" },
+  { allow = ["LicenseRef-Slint-Royalty-free-2.0"], crate = "i-slint-compiler" },
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true # workspace path dependencies carry no version
+highlight = "all"
+
+# windows-rs family: today there is exactly one version of every `windows*`
+# crate (windows 0.62.x), so nothing is skipped. If a third-party crate later
+# pulls a second major (e.g. windows-sys 0.5x next to 0.6x), add it here as
+# { crate = "windows-sys@0.52", reason = "<who pins it>" } instead of silencing
+# the warning. Current known duplicate: syn 2.x and 3.x (proc-macro only, build
+# time, no runtime/binary-size effect), reported as a warning.
+skip = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

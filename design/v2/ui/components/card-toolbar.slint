@@ -1,0 +1,29 @@
+import { Theme } from "../tokens.slint";
+import { Icons } from "../icons.slint";
+import { IconButton } from "button.slint";
+import { DemoState } from "state.slint";
+
+// SPEC MOCK ONLY. The real hover toolbar is drawn natively by the Overlay Engine on the
+// floating card window (DirectComposition). This mirrors its geometry and tokens.
+export component CardToolbar inherits Rectangle {
+    in property <bool> pinned: true;
+    in property <int> demo-hover: -1;
+    height: 36px;
+    width: row.preferred-width;
+    border-radius: Theme.radius-md;
+    background: Theme.elevated;
+    border-width: Theme.border-width;
+    border-color: Theme.border;
+    drop-shadow-blur: Theme.shadow-popover-blur;
+    drop-shadow-offset-y: Theme.shadow-popover-y;
+    drop-shadow-color: Theme.shadow;
+    row := HorizontalLayout {
+        padding: 4px;
+        spacing: 2px;
+        IconButton { small: true; icon: Icons.move; label: "Переместить"; demo: root.demo-hover == 0 ? DemoState.hover : DemoState.none; }
+        IconButton { small: true; icon: Icons.pin; label: "Закрепить"; checked: root.pinned; demo: root.demo-hover == 1 ? DemoState.hover : DemoState.none; }
+        IconButton { small: true; icon: Icons.palette; label: "Оформление"; demo: root.demo-hover == 2 ? DemoState.hover : DemoState.none; }
+        Rectangle { width: 9px; Rectangle { width: 1px; height: 16px; background: Theme.border; } }
+        IconButton { small: true; icon: Icons.ellipsis; label: "Ещё"; demo: root.demo-hover == 3 ? DemoState.hover : DemoState.none; }
+    }
+}

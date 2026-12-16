@@ -1,0 +1,117 @@
+import { Theme } from "../tokens.slint";
+import { Icons } from "../icons.slint";
+import { Button, ButtonKind, ButtonSize } from "../components/button.slint";
+import { Segmented } from "../components/segmented.slint";
+import { Select } from "../components/select.slint";
+import { Slider } from "../components/slider.slint";
+import { Section, SectionHeader, PageHeader } from "../components/section.slint";
+import { OptionTile } from "../components/option-tile.slint";
+
+component ControlRow inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> value;
+    spacing: Theme.space-3;
+    height: Theme.control-md;
+    Text { width: 110px; text: root.title; font-family: Theme.font; font-size: Theme.text-body; color: Theme.text-primary; vertical-alignment: center; }
+    HorizontalLayout { horizontal-stretch: 1; @children }
+    if root.value != "": Text { width: 44px; text: root.value; font-family: Theme.font; font-size: Theme.text-small; color: Theme.text-secondary; vertical-alignment: center; horizontal-alignment: right; }
+}
+
+component ShapeGlyph inherits Rectangle {
+    in property <length> r;
+    in property <bool> on;
+    width: 28px; height: 22px;
+    border-radius: root.r;
+    border-width: 1.5px;
+    border-color: root.on ? Theme.accent : Theme.text-secondary;
+}
+
+// Оформление (Appearance Studio): screen shell + controls. Frames/filters render in the overlay.
+export component AppearanceScreen inherits Rectangle {
+    VerticalLayout {
+        padding-left: Theme.space-8; padding-right: Theme.space-8;
+        padding-top: Theme.space-5; padding-bottom: Theme.space-6;
+        spacing: Theme.space-4;
+
+        PageHeader {
+            title: "Оформление";
+            subtitle: "Видно только на вашем экране. В Discord ничего не меняется.";
+            Button { kind: ButtonKind.ghost; text: "Сбросить"; }
+        }
+        HorizontalLayout {
+            alignment: start;
+            Segmented { width: 360px; items: ["Все карточки", "Участник 1", "Вы"]; current: 0; }
+        }
+        HorizontalLayout {
+            spacing: Theme.space-4;
+            vertical-stretch: 1;
+            // Stage: where the native card preview is composited (T-31).
+            Rectangle {
+                horizontal-stretch: 1;
+                border-radius: Theme.radius-lg;
+                background: Theme.media;
+                Rectangle {
+                    width: 260px; height: 172px;
+                    border-radius: 16px;
+                    border-width: 3px;
+                    border-color: Theme.swatches[0];
+                    background: Theme.dark ? Theme.surface : Theme.sidebar;
+                    Image { source: Icons.user; width: 48px; height: 48px; colorize: Theme.border-strong; }
+                    Rectangle {
+                        x: 10px; y: parent.height - 32px; height: 22px; width: nm.preferred-width;
+                        border-radius: Theme.radius-xs; background: Theme.scrim;
+                        nm := HorizontalLayout { padding-left: 6px; padding-right: 6px;
+                            Text { text: "Участник 1"; font-family: Theme.font; font-size: Theme.text-caption; font-weight: Theme.weight-medium; color: Theme.text-primary; vertical-alignment: center; }
+                        }
+                    }
+                }
+                Text {
+                    x: Theme.space-4; y: Theme.space-3;
+                    text: "Предпросмотр";
+                    font-family: Theme.font; font-size: Theme.text-caption; color: Theme.text-secondary;
+                }
+            }
+            Section {
+                width: 380px;
+                SectionHeader { title: "Форма"; }
+                HorizontalLayout {
+                    height: 72px;
+                    spacing: Theme.space-2;
+                    OptionTile { label: "Острые углы"; ShapeGlyph { r: 2px; } }
+                    OptionTile { label: "Мягкие углы"; selected: true; ShapeGlyph { r: 7px; on: true; } }
+                    OptionTile { label: "Круг"; Rectangle { width: 24px; height: 24px; border-radius: 12px; border-width: 1.5px; border-color: Theme.text-secondary; } }
+                    OptionTile { label: "Сердце"; Image { source: Icons.heart; width: 22px; height: 22px; colorize: Theme.text-secondary; } }
+                }
+                Rectangle { height: 1px; background: Theme.border; }
+                SectionHeader { title: "Рамка"; }
+                ControlRow { title: "Стиль"; Select { value: "Тонкая"; label: "Стиль рамки"; horizontal-stretch: 1; } }
+                ControlRow {
+                    title: "Цвет";
+                    HorizontalLayout {
+                        spacing: Theme.space-2;
+                        alignment: start;
+                        for c[i] in Theme.swatches: Rectangle {
+                            width: 22px; height: 22px;
+                            Rectangle {
+                                width: 22px; height: 22px; border-radius: 11px;
+                                background: c;
+                                border-width: 1px; border-color: Theme.border;
+                            }
+                            if i == 0: Rectangle {
+                                width: 28px; height: 28px; border-radius: 14px;
+                                border-width: Theme.focus-width; border-color: Theme.text-primary;
+                            }
+                        }
+                    }
+                }
+                ControlRow { title: "Толщина"; value: "3 px"; Slider { value: 0.25; label: "Толщина рамки"; horizontal-stretch: 1; } }
+                ControlRow { title: "Скругление"; value: "16 px"; Slider { value: 0.5; label: "Скругление"; horizontal-stretch: 1; } }
+                Rectangle { height: 1px; background: Theme.border; }
+                SectionHeader { title: "Изображение"; }
+                ControlRow { title: "Фильтр"; Select { value: "Без фильтра"; label: "Фильтр"; horizontal-stretch: 1; } }
+                ControlRow { title: "Прозрачность"; value: "100%"; Slider { value: 1.0; label: "Прозрачность"; horizontal-stretch: 1; } }
+                Rectangle { vertical-stretch: 1; }
+            }
+        }
+    }
+}

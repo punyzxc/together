@@ -1,0 +1,119 @@
+import { Theme, Motion } from "../tokens.slint";
+import { Icons } from "../icons.slint";
+import { DemoState } from "state.slint";
+import { Icon } from "icon.slint";
+
+// Closed dropdown box. The open list is `SelectMenu` (shown in a PopupWindow in the app).
+export component Select inherits Rectangle {
+    in property <string> value;
+    in property <string> placeholder: "Выберите";
+    in property <bool> enabled: true;
+    in property <bool> open: false;
+    in property <string> label;
+    in property <DemoState> demo: DemoState.none;
+    callback clicked();
+
+    property <bool> hovered: enabled && (ta.has-hover || demo == DemoState.hover);
+    property <bool> focused: enabled && (fs.has-focus || demo == DemoState.focus || open);
+
+    height: Theme.control-md;
+    min-width: 160px;
+    border-radius: Theme.radius-sm;
+    background: !enabled ? Theme.hover-layer : hovered ? Theme.neutral-fill-hover : Theme.neutral-fill;
+    border-width: Theme.border-width;
+    border-color: focused ? Theme.focus-ring : enabled ? Theme.border-strong : Theme.border;
+    animate background, border-color { duration: Motion.dur-fast; easing: Motion.ease-color; }
+    accessible-role: combobox;
+    accessible-label: label;
+    accessible-value: value;
+
+    fs := FocusScope { enabled: root.enabled; }
+    HorizontalLayout {
+        padding-left: Theme.space-3; padding-right: Theme.space-2;
+        spacing: Theme.space-2;
+        Text {
+            text: root.value != "" ? root.value : root.placeholder;
+            font-family: Theme.font; font-size: Theme.text-small;
+            color: !root.enabled ? Theme.text-disabled : (root.value != "" || root.hovered) ? Theme.text-primary : Theme.text-secondary;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        Icon {
+            source: Icons.chevron-down;
+            tint: root.enabled ? Theme.text-secondary : Theme.text-disabled;
+            rotation: root.open ? 180deg : 0deg;
+        }
+    }
+    ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+export struct MenuEntry {
+    text: string,
+    shortcut: string,
+    checked: bool,
+    danger: bool,
+    submenu: bool,
+    separator-before: bool,
+    disabled: bool,
+}
+
+// Popover list: dropdown options and context menus (card context menu spec).
+export component SelectMenu inherits Rectangle {
+    in property <[MenuEntry]> entries;
+    in property <int> demo-hover: -1;
+    callback activated(int);
+
+    min-width: 200px;
+    background: Theme.elevated;
+    border-radius: Theme.radius-md;
+    border-width: Theme.border-width;
+    border-color: Theme.border;
+    drop-shadow-blur: Theme.shadow-popover-blur;
+    drop-shadow-offset-y: Theme.shadow-popover-y;
+    drop-shadow-color: Theme.shadow;
+    accessible-role: list;
+
+    VerticalLayout {
+        padding: Theme.space-1;
+        for e[i] in root.entries: VerticalLayout {
+            if e.separator-before: Rectangle {
+                height: Theme.space-2 + 1px;
+                Rectangle { height: 1px; background: Theme.border; }
+            }
+            item := Rectangle {
+                property <bool> hot: !e.disabled && (item-ta.has-hover || root.demo-hover == i);
+                height: Theme.control-md;
+                border-radius: Theme.radius-sm;
+                background: self.hot ? Theme.hover-layer : transparent;
+                HorizontalLayout {
+                    padding-left: Theme.space-2; padding-right: Theme.space-2;
+                    spacing: Theme.space-2;
+                    Rectangle {
+                        width: Theme.icon-sm;
+                        if e.checked: Image {
+                            source: Icons.check; width: Theme.icon-sm; height: Theme.icon-sm;
+                            colorize: Theme.accent;
+                        }
+                    }
+                    Text {
+                        text: e.text;
+                        font-family: Theme.font; font-size: Theme.text-small;
+                        // Hover layer on elevated: danger -> danger-hover (4.59:1), secondary -> primary.
+                        color: e.disabled ? Theme.text-disabled : e.danger ? (item.hot ? Theme.danger-hover : Theme.danger) : Theme.text-primary;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    if e.shortcut != "": Text {
+                        text: e.shortcut;
+                        font-family: Theme.font; font-size: Theme.text-caption;
+                        color: item.hot ? Theme.text-primary : Theme.text-secondary;
+                        vertical-alignment: center;
+                    }
+                    if e.submenu: Icon { source: Icons.chevron-right; tint: Theme.text-secondary; }
+                }
+                item-ta := TouchArea { enabled: !e.disabled; clicked => { root.activated(i); } }
+            }
+        }
+    }
+}

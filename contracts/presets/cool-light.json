@@ -1,0 +1,23 @@
+{
+  "id": "cool-light",
+  "version": 1,
+  "names": {
+    "ru": "Холодный свет",
+    "en": "Cool light"
+  },
+  "appearance": {
+    "version": 1,
+    "shape": "circle",
+    "frame": "minimal",
+    "border_color": "#8FB8E8",
+    "border_width": 2,
+    "radius": 256,
+    "padding": 2,
+    "decor_opacity": 1,
+    "decor_scale": 1,
+    "shadow": true,
+    "filter": "cool",
+    "intensity": 0.4,
+    "preset_id": null
+  }
+}

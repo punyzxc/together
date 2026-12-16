@@ -182,6 +182,12 @@ pub fn run(a: SourceArgs) -> i32 {
             ..Default::default()
         };
         RegisterClassW(&cls);
+        // Test hook (privacy regression tests): a marker title lets them prove it never reaches logs.
+        let title: Vec<u16> = std::env::var("TOGETHER_BENCH_SOURCE_TITLE")
+            .unwrap_or_default()
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
         let ex = WS_EX_TOOLWINDOW
             | WS_EX_NOACTIVATE
             | if a.solid.is_some() {
@@ -192,7 +198,7 @@ pub fn run(a: SourceArgs) -> i32 {
         let Ok(hwnd) = CreateWindowExW(
             ex,
             w!("TogetherBenchSource"),
-            w!(""),
+            windows::core::PCWSTR(title.as_ptr()),
             WS_POPUP,
             a.x,
             a.y,

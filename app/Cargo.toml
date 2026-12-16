@@ -1,0 +1,56 @@
+[package]
+name = "together"
+description = "Together main window: pick a call window, mark participant regions, show floating cards."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[lib]
+name = "together"
+path = "src/lib.rs"
+
+[[bin]]
+name = "Together"
+path = "src/main.rs"
+
+[dependencies]
+together-core.workspace = true
+together-capture = { path = "../crates/together-capture" }
+together-overlay = { path = "../crates/together-overlay" }
+# Winit window + software renderer: no OpenGL/Skia stack, smaller exe, no GPU contention with
+# the card compositor, and idle UI repaints only on damage. `accessibility` = UI Automation.
+slint = { version = "=1.19.1", default-features = false, features = [
+  "std",
+  "backend-winit",
+  "renderer-software",
+  "accessibility",
+  "compat-1-2",
+] }
+
+[dependencies.windows]
+workspace = true
+features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Direct3D11",
+  "Win32_Graphics_Dxgi_Common",
+  "Win32_Graphics_Gdi",
+  "Win32_System_Registry",
+  "Win32_System_Threading",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_WindowsAndMessaging",
+]
+
+[build-dependencies]
+slint-build = "=1.19.1"
+
+[dev-dependencies]
+png = "0.17"
+
+# Test-only: a private off-screen window as a synthetic capture source.
+[dev-dependencies.windows]
+workspace = true
+features = [
+  "Win32_Graphics_Gdi",
+  "Win32_System_LibraryLoader",
+]

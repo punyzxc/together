@@ -4,7 +4,10 @@ members = [
   "crates/together-core",
   "crates/together-capture",
   "crates/together-overlay",
+  "crates/together-detect",
+  "crates/together-system",
   "tools/capture-bench",
+  "app",
 ]
 exclude = ["spikes"]
 

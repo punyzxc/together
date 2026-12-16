@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "presets": [
+    {
+      "id": "clean",
+      "file": "clean.json",
+      "names": {
+        "ru": "Чистый",
+        "en": "Clean"
+      }
+    },
+    {
+      "id": "soft",
+      "file": "soft.json",
+      "names": {
+        "ru": "Мягкий",
+        "en": "Soft"
+      }
+    },
+    {
+      "id": "polaroid",
+      "file": "polaroid.json",
+      "names": {
+        "ru": "Полароид",
+        "en": "Polaroid"
+      }
+    },
+    {
+      "id": "film",
+      "file": "film.json",
+      "names": {
+        "ru": "Плёнка",
+        "en": "Film"
+      }
+    },
+    {
+      "id": "hearts",
+      "file": "hearts.json",
+      "names": {
+        "ru": "Сердечки",
+        "en": "Hearts"
+      }
+    },
+    {
+      "id": "stars",
+      "file": "stars.json",
+      "names": {
+        "ru": "Звёзды",
+        "en": "Stars"
+      }
+    },
+    {
+      "id": "warm-evening",
+      "file": "warm-evening.json",
+      "names": {
+        "ru": "Тёплый вечер",
+        "en": "Warm evening"
+      }
+    },
+    {
+      "id": "bw-classic",
+      "file": "bw-classic.json",
+      "names": {
+        "ru": "Ч/Б классика",
+        "en": "Black and white classic"
+      }
+    },
+    {
+      "id": "pixel",
+      "file": "pixel.json",
+      "names": {
+        "ru": "Pixel",
+        "en": "Pixel"
+      }
+    },
+    {
+      "id": "cool-light",
+      "file": "cool-light.json",
+      "names": {
+        "ru": "Холодный свет",
+        "en": "Cool light"
+      }
+    }
+  ]
+}

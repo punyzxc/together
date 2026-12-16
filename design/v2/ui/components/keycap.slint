@@ -1,0 +1,28 @@
+import { Theme } from "../tokens.slint";
+
+// One keyboard key, e.g. "Ctrl". Hotkeys are rendered as Keycap + Keycap + ...
+export component Keycap inherits Rectangle {
+    in property <string> key;
+    height: 22px;
+    width: max(22px, k.preferred-width + 12px);
+    border-radius: Theme.radius-xs;
+    background: Theme.neutral-fill;
+    border-width: Theme.border-width;
+    border-color: Theme.border;
+    HorizontalLayout {
+        padding-left: 6px; padding-right: 6px;
+        k := Text {
+            text: root.key;
+            font-family: Theme.font; font-size: Theme.text-caption; font-weight: Theme.weight-medium;
+            color: Theme.text-primary;
+            horizontal-alignment: center; vertical-alignment: center;
+        }
+    }
+}
+
+export component Hotkey inherits HorizontalLayout {
+    in property <[string]> keys;
+    spacing: Theme.space-1;
+    alignment: end;
+    for k in root.keys: Keycap { key: k; }
+}

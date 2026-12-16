@@ -438,10 +438,11 @@ pub fn run(metrics_secs: u64, probe_only: bool) -> Res<usize> {
     let r = window_rect(c0);
     let (w, h) = (r.right - r.left, r.bottom - r.top);
     let codes = [
-        hit(c0, r.left + 2, r.top + 2),
-        hit(c0, r.right - 2, r.top + 2),
-        hit(c0, r.left + 2, r.bottom - 2),
-        hit(c0, r.right - 2, r.bottom - 2),
+        // The card is a rounded rect (radius 16): probe inside the mask, 7 px from the corner.
+        hit(c0, r.left + 7, r.top + 7),
+        hit(c0, r.right - 7, r.top + 7),
+        hit(c0, r.left + 7, r.bottom - 7),
+        hit(c0, r.right - 7, r.bottom - 7),
         hit(c0, r.left + w / 2, r.top + h / 2),
     ];
     let expect = [
@@ -547,6 +548,174 @@ pub fn run(metrics_secs: u64, probe_only: bool) -> Res<usize> {
     );
     rep.unverified("real mouse clicks passing through a card (needs on-screen input; only style flags and WindowFromPoint probes are checked off-screen)");
     rep.unverified("dragging with the mouse (modal move loop needs real input); only the WM_NCHITTEST codes are checked");
+
+    // ---- E5b (T-15): shape hit-testing, Square, hotkey exit, bounds, topmost, no activation -------------------
+    {
+        let mk = |shape: Shape, y: i32, ct: bool| {
+            host.create_card(CardConfig {
+                position: (cx, y),
+                size: (200, 200),
+                region: region_c,
+                shape,
+                border: Border {
+                    width: 3.0,
+                    rgba: [255, 255, 255, 255],
+                },
+                fps: FpsCap::F30,
+                aspect_lock: false,
+                click_through: ct,
+                visible: true,
+                frames: slot.clone(),
+            })
+        };
+        let circle = mk(Shape::Circle, 1500, false)?;
+        let heart = mk(Shape::Heart, 1750, false)?;
+        std::thread::sleep(Duration::from_millis(300));
+        let (hc, hh) = (circle.hwnd(), heart.hwnd());
+        let (rc, rh) = (window_rect(hc), window_rect(hh));
+        let corner = hit(hc, rc.left + 3, rc.top + 3);
+        let centre = hit(hc, rc.left + 100, rc.top + 100);
+        let rim = hit(hc, rc.left + 170, rc.top + 170);
+        let notch = hit(hh, rh.left + 100, rh.top);
+        let hcentre = hit(hh, rh.left + 100, rh.top + 100);
+        rep.check(
+            "E5b circle/heart: outside the mask passes through, inside drags, rim resizes",
+            corner == HTTRANSPARENT as isize
+                && centre == HTCAPTION as isize
+                && rim == HTBOTTOMRIGHT as isize
+                && notch == HTTRANSPARENT as isize
+                && hcentre == HTCAPTION as isize,
+            format!("circle corner={corner} centre={centre} rim={rim}; heart notch={notch} centre={hcentre}"),
+        );
+        // SAFETY: WindowFromPoint has no preconditions.
+        let wfp_corner = unsafe {
+            WindowFromPoint(POINT {
+                x: rc.left + 3,
+                y: rc.top + 3,
+            })
+        };
+        let wfp_centre = unsafe {
+            WindowFromPoint(POINT {
+                x: rc.left + 100,
+                y: rc.top + 100,
+            })
+        };
+        rep.check(
+            "E5b WindowFromPoint finds the card inside the circle",
+            wfp_centre == hc,
+            format!("centre_is_card={}", wfp_centre == hc),
+        );
+        rep.info(
+            "E5b WindowFromPoint outside the circle",
+            format!(
+                "returns the card={} (measured: from another thread WindowFromPoint does not consult HTTRANSPARENT; the WM_NCHITTEST code above is what is verified)",
+                wfp_corner == hc
+            ),
+        );
+        rep.unverified("clicks outside a circle/heart reaching the window beneath (HTTRANSPARENT is returned by WM_NCHITTEST, but delivery needs real mouse input, which the bench never injects)");
+        // Square: 1:1 lock regardless of the user's lock; snaps a non-square window.
+        circle.set_shape(Shape::Square)?;
+        std::thread::sleep(Duration::from_millis(200));
+        circle.resize(300, 150)?;
+        std::thread::sleep(Duration::from_millis(200));
+        let mut sq = RECT {
+            left: 0,
+            top: 0,
+            right: 500,
+            bottom: 300,
+        };
+        // SAFETY: WM_SIZING lParam points to a RECT valid for this synchronous same-process call.
+        unsafe {
+            SendMessageW(
+                hc,
+                WM_SIZING,
+                Some(WPARAM(WMSZ_BOTTOMRIGHT as usize)),
+                Some(LPARAM(&mut sq as *mut RECT as isize)),
+            );
+        }
+        rep.check(
+            "E5b Square keeps 1:1 on WM_SIZING and corners hit-test as a rectangle",
+            sq.right - sq.left == sq.bottom - sq.top
+                && hit(hc, window_rect(hc).left + 2, window_rect(hc).top + 2) == HTTOPLEFT as isize,
+            format!(
+                "sizing 500x300 -> {}x{}",
+                sq.right - sq.left,
+                sq.bottom - sq.top
+            ),
+        );
+        // Placement getters.
+        circle.move_to(cx + 20, 1500)?;
+        circle.resize(240, 240)?;
+        std::thread::sleep(Duration::from_millis(250));
+        let b = circle.bounds();
+        rep.check(
+            "E5b bounds() reports position and size for persistence",
+            b.is_some_and(|b| (b.x, b.y, b.width, b.height) == (cx + 20, 1500, 240, 240)),
+            format!("{b:?}"),
+        );
+        // No activation: WM_MOUSEACTIVATE refuses, topmost kept, foreground unchanged.
+        // SAFETY: plain queries and a pointer-free message to our own window.
+        let fg0 = unsafe { GetForegroundWindow() };
+        let ma = unsafe { SendMessageW(hc, WM_MOUSEACTIVATE, Some(WPARAM(0)), Some(LPARAM(0))) }.0;
+        circle.reassert_topmost()?;
+        std::thread::sleep(Duration::from_millis(150));
+        let fg1 = unsafe { GetForegroundWindow() };
+        let ex = ex_style(hc);
+        rep.check(
+            "E5b WM_MOUSEACTIVATE=MA_NOACTIVATE, TOPMOST|NOACTIVATE kept, foreground not taken",
+            ma == MA_NOACTIVATE as isize
+                && ex & WS_EX_TOPMOST.0 != 0
+                && ex & WS_EX_NOACTIVATE.0 != 0
+                && fg1 != hc
+                && fg1 == fg0,
+            format!(
+                "ma={ma} topmost={} noactivate={} fg_is_card={} fg_changed={}",
+                ex & WS_EX_TOPMOST.0 != 0,
+                ex & WS_EX_NOACTIVATE.0 != 0,
+                fg1 == hc,
+                fg1 != fg0
+            ),
+        );
+        // Hotkey exit: click-through ON for both cards, then the single host call turns it off.
+        let n_on = host.set_click_through_all(true)?;
+        let ex_on = (ex_style(hc), ex_style(hh));
+        let on_ok = [ex_on.0, ex_on.1]
+            .iter()
+            .all(|e| e & WS_EX_TRANSPARENT.0 != 0 && e & WS_EX_LAYERED.0 != 0)
+            && circle.is_click_through()
+            && heart.is_click_through();
+        let pt = POINT {
+            x: rh.left + 100,
+            y: rh.top + 100,
+        };
+        // SAFETY: no preconditions.
+        let through = unsafe { WindowFromPoint(pt) } != hh;
+        let n_off = host.exit_click_through()?;
+        let ex_off = (ex_style(hc), ex_style(hh));
+        let off_ok = [ex_off.0, ex_off.1]
+            .iter()
+            .all(|e| e & (WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0) == 0)
+            && !circle.is_click_through()
+            && !heart.is_click_through();
+        let back = unsafe { WindowFromPoint(pt) } == hh;
+        let code = hit(hh, pt.x, pt.y);
+        rep.check(
+            "E5b host.exit_click_through() restores styles and hit-testing",
+            n_on >= 2 && n_off >= 2 && on_ok && through && off_ok && back && code == HTCAPTION as isize,
+            format!("cards_on={n_on} on_styles_ok={on_ok} point_passes_through={through} cards_off={n_off} off_styles_ok={off_ok} card_hit_again={back} nchittest={code}"),
+        );
+        let rendering = {
+            std::thread::sleep(Duration::from_millis(200));
+            heart.readback().is_ok()
+        };
+        rep.check(
+            "E5b cards still render after the exit",
+            rendering,
+            "readback ok",
+        );
+        drop(circle);
+        drop(heart);
+    }
 
     // ---- E6: resource metrics (source live, 2 cards, 30 fps) --------------------------------------------------
     metrics_phase(&mut rep, &mut rig, &src, metrics_secs)?;
