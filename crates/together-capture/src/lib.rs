@@ -10,6 +10,8 @@ mod device;
 mod error;
 mod session;
 
+pub mod discovery;
+
 pub use content_state::{
     ContentDetector, ContentState, DetectorConfig, FreezeConfig, FreezeDetector, FreezeReason,
     FreezeState, LumaGrid, LumaSampler, MAX_GRID_SIDE, SAMPLE_INTERVAL,
