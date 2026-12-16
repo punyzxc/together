@@ -1,0 +1,141 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "sender": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "type": {
+          "const": "appearance.update"
+        },
+        "participant_id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2
+        },
+        "appearance": {
+          "$ref": "appearance.schema.json#/$defs/CardAppearance"
+        }
+      },
+      "required": [
+        "version",
+        "sender",
+        "seq",
+        "type",
+        "participant_id",
+        "appearance"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "sender": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "type": {
+          "const": "reaction.send"
+        },
+        "target": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2
+        },
+        "reaction": {
+          "$ref": "appearance.schema.json#/oneOf/1/properties/reaction"
+        }
+      },
+      "required": [
+        "version",
+        "sender",
+        "seq",
+        "type",
+        "target",
+        "reaction"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "sender": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "type": {
+          "const": "preset.share"
+        },
+        "preset": {
+          "$ref": "appearance.schema.json#/$defs/CardAppearance"
+        }
+      },
+      "required": [
+        "version",
+        "sender",
+        "seq",
+        "type",
+        "preset"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "sender": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "type": {
+          "const": "session.leave"
+        }
+      },
+      "required": [
+        "version",
+        "sender",
+        "seq",
+        "type"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

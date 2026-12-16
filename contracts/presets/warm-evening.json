@@ -1,0 +1,23 @@
+{
+  "id": "warm-evening",
+  "version": 1,
+  "names": {
+    "ru": "Тёплый вечер",
+    "en": "Warm evening"
+  },
+  "appearance": {
+    "version": 1,
+    "shape": "oval",
+    "frame": "double",
+    "border_color": "#E8A06A",
+    "border_width": 3,
+    "radius": 48,
+    "padding": 6,
+    "decor_opacity": 1,
+    "decor_scale": 1,
+    "shadow": true,
+    "filter": "warm",
+    "intensity": 0.6,
+    "preset_id": null
+  }
+}

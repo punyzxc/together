@@ -1,0 +1,23 @@
+{
+  "id": "bw-classic",
+  "version": 1,
+  "names": {
+    "ru": "Ч/Б классика",
+    "en": "Black and white classic"
+  },
+  "appearance": {
+    "version": 1,
+    "shape": "square",
+    "frame": "thick",
+    "border_color": "#FFFFFF",
+    "border_width": 6,
+    "radius": 0,
+    "padding": 0,
+    "decor_opacity": 1,
+    "decor_scale": 1,
+    "shadow": false,
+    "filter": "grayscale",
+    "intensity": 1,
+    "preset_id": null
+  }
+}
