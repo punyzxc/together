@@ -1,0 +1,234 @@
+import { Theme } from "../tokens.slint";
+import { Icons } from "../icons.slint";
+import { DemoState, SourceState, Tone } from "../components/state.slint";
+import { Button, ButtonKind, ButtonSize, IconButton } from "../components/button.slint";
+import { Toggle } from "../components/toggle.slint";
+import { Segmented } from "../components/segmented.slint";
+import { Slider } from "../components/slider.slint";
+import { Select, SelectMenu, MenuEntry } from "../components/select.slint";
+import { TextField } from "../components/text-field.slint";
+import { StatusBadge } from "../components/status-badge.slint";
+import { NavItem } from "../components/nav-item.slint";
+import { SourceRow } from "../components/list-item.slint";
+import { Tooltip } from "../components/tooltip.slint";
+import { Keycap, Hotkey } from "../components/keycap.slint";
+import { PreviewTile } from "../components/preview-tile.slint";
+import { CardToolbar } from "../components/card-toolbar.slint";
+import { LogoMark } from "../components/logo.slint";
+
+component Cell inherits VerticalLayout {
+    in property <string> caption;
+    spacing: 6px;
+    alignment: start;
+    HorizontalLayout { alignment: start; @children }
+    Text { text: root.caption; font-family: Theme.font; font-size: 11px; color: Theme.text-secondary; }
+}
+
+component RowLabel inherits Text {
+    min-width: 104px;
+    font-family: Theme.font; font-size: Theme.text-small; font-weight: Theme.weight-semibold;
+    color: Theme.text-primary;
+}
+
+component Sheet inherits Rectangle {
+    in property <string> title;
+    background: Theme.bg;
+    VerticalLayout {
+        padding: Theme.space-5;
+        spacing: Theme.space-3;
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            VerticalLayout { alignment: center; LogoMark { width: 20px; } }
+            Text { text: root.title; font-family: Theme.font; font-size: Theme.text-title; font-weight: Theme.weight-semibold; color: Theme.text-primary; vertical-alignment: center; }
+            Rectangle { horizontal-stretch: 1; }
+            Text { text: Theme.dark ? "Тёмная тема" : "Светлая тема"; font-family: Theme.font; font-size: Theme.text-caption; color: Theme.text-secondary; vertical-alignment: center; }
+        }
+        @children
+        Rectangle { vertical-stretch: 1; }
+    }
+}
+
+// Sheet 1: every control in every state.
+export component GalleryControls inherits Sheet {
+    title: "Компоненты: состояния";
+    for kind[k] in [ButtonKind.primary, ButtonKind.secondary, ButtonKind.ghost, ButtonKind.danger]: HorizontalLayout {
+        spacing: Theme.space-4;
+        RowLabel { text: k == 0 ? "Button · primary" : k == 1 ? "secondary" : k == 2 ? "ghost" : "danger"; }
+        Cell { caption: "default"; Button { kind: kind; text: k == 3 ? "Отключить" : "Подключить"; } }
+        Cell { caption: "hover"; Button { kind: kind; text: k == 3 ? "Отключить" : "Подключить"; demo: DemoState.hover; } }
+        Cell { caption: "pressed"; Button { kind: kind; text: k == 3 ? "Отключить" : "Подключить"; demo: DemoState.pressed; } }
+        Cell { caption: "focus"; Button { kind: kind; text: k == 3 ? "Отключить" : "Подключить"; demo: DemoState.focus; } }
+        Cell { caption: "disabled"; Button { kind: kind; text: k == 3 ? "Отключить" : "Подключить"; enabled: false; } }
+        Cell { caption: "loading"; Button { kind: kind; text: "Подключаем"; loading: true; } }
+        Cell { caption: "icon · small"; Button { kind: kind; size: ButtonSize.small; text: "Обновить"; has-icon: true; icon: Icons.refresh-cw; } }
+    }
+    HorizontalLayout {
+        spacing: Theme.space-4;
+        RowLabel { text: "IconButton"; }
+        Cell { caption: "default"; IconButton { icon: Icons.settings; label: "Настройки"; } }
+        Cell { caption: "hover"; IconButton { icon: Icons.settings; label: "Настройки"; demo: DemoState.hover; } }
+        Cell { caption: "pressed"; IconButton { icon: Icons.settings; label: "Настройки"; demo: DemoState.pressed; } }
+        Cell { caption: "focus"; IconButton { icon: Icons.settings; label: "Настройки"; demo: DemoState.focus; } }
+        Cell { caption: "checked"; IconButton { icon: Icons.pin; label: "Закрепить"; checked: true; } }
+        Cell { caption: "disabled"; IconButton { icon: Icons.settings; label: "Настройки"; enabled: false; } }
+        Rectangle { width: Theme.space-4; }
+        RowLabel { text: "Toggle"; min-width: 52px; }
+        Cell { caption: "off"; Toggle { checked: false; } }
+        Cell { caption: "on"; Toggle { checked: true; } }
+        Cell { caption: "hover"; Toggle { checked: false; demo: DemoState.hover; } }
+        Cell { caption: "focus"; Toggle { checked: true; demo: DemoState.focus; } }
+        Cell { caption: "disabled"; Toggle { checked: false; enabled: false; } }
+        Cell { caption: "dis. on"; Toggle { checked: true; enabled: false; } }
+    }
+    HorizontalLayout {
+        spacing: Theme.space-4;
+        RowLabel { text: "Segmented"; }
+        Cell { caption: "default"; Segmented { width: 230px; items: ["Эко", "Баланс", "Качество"]; current: 1; } }
+        Cell { caption: "hover «Эко»"; Segmented { width: 230px; items: ["Эко", "Баланс", "Качество"]; current: 1; demo-hover: 0; } }
+        Cell { caption: "focus"; Segmented { width: 230px; items: ["Эко", "Баланс", "Качество"]; current: 1; demo-focus: true; } }
+        Cell { caption: "disabled"; Segmented { width: 150px; items: ["Эко", "Баланс"]; current: 0; enabled: false; } }
+    }
+    HorizontalLayout {
+        spacing: Theme.space-4;
+        RowLabel { text: "Slider"; }
+        Cell { caption: "default"; Slider { width: 140px; value: 0.4; } }
+        Cell { caption: "hover"; Slider { width: 140px; value: 0.4; demo: DemoState.hover; } }
+        Cell { caption: "pressed"; Slider { width: 140px; value: 0.4; demo: DemoState.pressed; } }
+        Cell { caption: "focus"; Slider { width: 140px; value: 0.4; demo: DemoState.focus; } }
+        Cell { caption: "disabled"; Slider { width: 140px; value: 0.4; enabled: false; } }
+    }
+    HorizontalLayout {
+        spacing: Theme.space-4;
+        RowLabel { text: "TextField"; }
+        Cell { caption: "empty"; TextField { width: 150px; placeholder: "Имя участника"; } }
+        Cell { caption: "hover"; TextField { width: 150px; text: "Участник 1"; demo: DemoState.hover; } }
+        Cell { caption: "focus"; TextField { width: 150px; text: "Участник 1"; demo: DemoState.focus; } }
+        Cell { caption: "error"; TextField { width: 170px; text: ""; placeholder: "Имя участника"; error: "Введите имя"; } }
+        Cell { caption: "disabled"; TextField { width: 150px; text: "Вы"; enabled: false; } }
+    }
+    HorizontalLayout {
+        spacing: Theme.space-4;
+        RowLabel { text: "Select"; }
+        Cell { caption: "default"; Select { width: 170px; value: "Тонкая"; } }
+        Cell { caption: "hover"; Select { width: 170px; value: "Тонкая"; demo: DemoState.hover; } }
+        Cell { caption: "disabled"; Select { width: 170px; value: "Тонкая"; enabled: false; } }
+        Cell {
+            caption: "open + menu (hover «Двойная»)";
+            HorizontalLayout {
+                spacing: Theme.space-2;
+                VerticalLayout { alignment: start; Select { width: 200px; value: "Тонкая"; open: true; } }
+                SelectMenu {
+                    width: 200px;
+                    demo-hover: 2;
+                    entries: [
+                        { text: "Без рамки" },
+                        { text: "Тонкая", checked: true },
+                        { text: "Двойная" },
+                    ];
+                }
+            }
+        }
+    }
+}
+
+// Sheet 2: status, navigation, rows, overlay card toolbar + context menu (spec mock).
+export component GalleryPatterns inherits Sheet {
+    title: "Компоненты: статусы, списки, карточка";
+    HorizontalLayout {
+        spacing: Theme.space-4;
+        RowLabel { text: "StatusBadge"; }
+        StatusBadge { state: SourceState.none; }
+        StatusBadge { state: SourceState.searching; }
+        StatusBadge { state: SourceState.live; }
+        StatusBadge { state: SourceState.paused; }
+        StatusBadge { state: SourceState.lost; }
+        StatusBadge { state: SourceState.low-confidence; }
+        Rectangle { horizontal-stretch: 1; }
+        RowLabel { text: "Keycap"; min-width: 60px; }
+        Hotkey { keys: ["Ctrl", "Alt", "T"]; }
+    }
+    HorizontalLayout {
+        spacing: Theme.space-6;
+        VerticalLayout {
+            width: 220px;
+            spacing: Theme.space-2;
+            alignment: start;
+            RowLabel { text: "NavItem"; }
+            Rectangle {
+                background: Theme.sidebar;
+                border-radius: Theme.radius-md;
+                VerticalLayout {
+                    padding: Theme.space-2; spacing: 2px;
+                    NavItem { text: "Главная"; icon: Icons.house; }
+                    NavItem { text: "Источники · hover"; icon: Icons.app-window; demo: DemoState.hover; }
+                    NavItem { text: "Оформление · выбран"; icon: Icons.palette; selected: true; }
+                    NavItem { text: "Раскладки · focus"; icon: Icons.layout-dashboard; demo: DemoState.focus; }
+                }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: Theme.space-2;
+            RowLabel { text: "SourceRow"; }
+            Rectangle {
+                background: Theme.surface;
+                border-radius: Theme.radius-lg;
+                border-width: Theme.border-width; border-color: Theme.border;
+                VerticalLayout {
+                    padding: Theme.space-2; spacing: 2px;
+                    SourceRow { title: "Discord — звонок"; meta: "default"; kind-label: "Discord"; show-state: true; state: SourceState.live; }
+                    SourceRow { title: "Discord — звонок"; meta: "hover"; kind-label: "Discord"; demo: DemoState.hover; }
+                    SourceRow { title: "Discord — звонок"; meta: "selected + focus"; kind-label: "Discord"; selected: true; demo: DemoState.focus; }
+                    SourceRow { title: "Браузер — звонок"; meta: "disabled · поддержка появится позже"; kind-label: "Браузер"; enabled: false; }
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.space-6;
+        VerticalLayout {
+            spacing: Theme.space-2;
+            RowLabel { text: "Карточка: hover-панель (натив, спека)"; width: 360px; }
+            Rectangle {
+                width: 360px; height: 212px;
+                PreviewTile { name: "Участник 1"; state: SourceState.live; }
+                CardToolbar { x: (parent.width - self.width) / 2; y: Theme.space-2; demo-hover: 1; }
+                Tooltip { x: (parent.width - self.width) / 2 + 10px; y: 52px; text: "Закрепить"; }
+                Rectangle {
+                    x: parent.width - 14px; y: parent.height - 14px; width: 10px; height: 10px;
+                    Rectangle { x: 6px; y: 0; width: 2px; height: 8px; border-radius: 1px; background: Theme.text-secondary; }
+                    Rectangle { x: 0; y: 6px; width: 8px; height: 2px; border-radius: 1px; background: Theme.text-secondary; }
+                }
+            }
+        }
+        VerticalLayout {
+            spacing: Theme.space-2;
+            RowLabel { text: "Контекстное меню карточки"; width: 240px; }
+            HorizontalLayout {
+                alignment: start;
+                SelectMenu {
+                    width: 240px;
+                    demo-hover: 1;
+                    entries: [
+                        { text: "Размер", submenu: true },
+                        { text: "Форма", submenu: true },
+                        { text: "Рамка", submenu: true },
+                        { text: "Прозрачность", submenu: true },
+                        { text: "Положение и масштаб", submenu: true },
+                        { text: "Поверх всех окон", checked: true, separator-before: true },
+                        { text: "Пропускать клики", shortcut: "Ctrl+Alt+T" },
+                        { text: "Скрыть карточку", shortcut: "Ctrl+Alt+O", separator-before: true },
+                        { text: "Убрать карточку", danger: true },
+                    ];
+                }
+            }
+        }
+        VerticalLayout {
+            spacing: Theme.space-2;
+            alignment: start;
+            RowLabel { text: "Tooltip"; min-width: 0; }
+            Tooltip { text: "Пропускать клики"; keys: ["Ctrl", "Alt", "T"]; }
+            Tooltip { text: "Оформление"; }
+        }
+    }
+}

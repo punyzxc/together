@@ -1,0 +1,379 @@
+import { AboutSlint, Palette } from "std-widgets.slint";
+import { Theme, Motion } from "../../design/v2/ui/tokens.slint";
+import { Icons } from "../../design/v2/ui/icons.slint";
+import { SourceState, Tone } from "../../design/v2/ui/components/state.slint";
+import { Button, ButtonKind, ButtonSize, IconButton } from "../../design/v2/ui/components/button.slint";
+import { NavItem } from "../../design/v2/ui/components/nav-item.slint";
+import { LogoMark } from "../../design/v2/ui/components/logo.slint";
+import { StatusBadge } from "../../design/v2/ui/components/status-badge.slint";
+import { Section, SectionHeader, SettingRow, PageHeader } from "../../design/v2/ui/components/section.slint";
+import { SourceRow } from "../../design/v2/ui/components/list-item.slint";
+import { Segmented } from "../../design/v2/ui/components/segmented.slint";
+import { Toggle } from "../../design/v2/ui/components/toggle.slint";
+import { Banner } from "../../design/v2/ui/components/banner.slint";
+import { EmptyState } from "../../design/v2/ui/components/empty-state.slint";
+import { Icon } from "../../design/v2/ui/components/icon.slint";
+import { Tr } from "tr.slint";
+
+export { Theme, Tr, SourceState }
+
+export struct SourceItem {
+    kind: int,      // 0 Discord, 1 Telegram, 2 browser, 3 other
+    process: string,
+    width: int,
+    height: int,
+}
+
+// Normalized 0..1 rectangle on the still frame.
+export struct RegionItem { x: float, y: float, w: float, h: float }
+
+// Notice codes (0 = none) map to Tr strings in `notice-text`.
+component Label inherits Text {
+    font-family: Theme.font;
+    font-size: Theme.text-small;
+    color: Theme.text-secondary;
+    wrap: word-wrap;
+}
+
+component Step inherits HorizontalLayout {
+    in property <string> num;
+    in property <string> text;
+    spacing: Theme.space-3;
+    Rectangle {
+        width: 24px; height: 24px; border-radius: 12px; background: Theme.accent-subtle;
+        Text { text: root.num; font-family: Theme.font; font-size: Theme.text-small; font-weight: Theme.weight-semibold; color: Theme.accent; horizontal-alignment: center; vertical-alignment: center; }
+    }
+    VerticalLayout {
+        alignment: center;
+        Text { text: root.text; font-family: Theme.font; font-size: Theme.text-body; color: Theme.text-primary; wrap: word-wrap; }
+    }
+}
+
+// Still frame with draggable region rectangles. The holder has exactly the image aspect,
+// so pointer positions map to normalized coordinates without letterbox skew.
+component RegionEditor inherits Rectangle {
+    in property <image> still;
+    in property <float> aspect: 0;
+    in property <[RegionItem]> regions;
+    callback region-drawn(float, float, float, float);
+    callback region-removed(int);
+
+    holder := Rectangle {
+        width: root.aspect > 0 ? min(root.width, root.height * root.aspect) : 0px;
+        height: root.aspect > 0 ? self.width / root.aspect : 0px;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        border-radius: Theme.radius-md;
+        background: Theme.media;
+        clip: true;
+        Image { source: root.still; width: parent.width; height: parent.height; image-fit: fill; }
+        for r[i] in root.regions: Rectangle {
+            x: r.x * holder.width; y: r.y * holder.height;
+            width: r.w * holder.width; height: r.h * holder.height;
+            border-radius: Theme.radius-xs;
+            border-width: 2px; border-color: Theme.accent;
+            background: Theme.accent-subtle;
+            Rectangle {
+                x: 0; y: 0; height: 20px; width: lbl.preferred-width + 12px;
+                background: Theme.accent;
+                lbl := Text {
+                    x: 6px; text: Tr.participant + " " + (i + 1);
+                    font-family: Theme.font; font-size: Theme.text-caption; font-weight: Theme.weight-medium;
+                    color: Theme.on-accent; vertical-alignment: center;
+                }
+            }
+        }
+        // Rectangle being dragged.
+        if ta.pressed: Rectangle {
+            x: min(ta.pressed-x, ta.mouse-x); y: min(ta.pressed-y, ta.mouse-y);
+            width: abs(ta.mouse-x - ta.pressed-x); height: abs(ta.mouse-y - ta.pressed-y);
+            border-width: 2px; border-color: Theme.accent; border-radius: Theme.radius-xs;
+            background: Theme.accent-subtle;
+        }
+        ta := TouchArea {
+            mouse-cursor: crosshair;
+            pointer-event(e) => {
+                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) {
+                    root.region-drawn(self.pressed-x / holder.width, self.pressed-y / holder.height,
+                        self.mouse-x / holder.width, self.mouse-y / holder.height);
+                }
+            }
+        }
+    }
+}
+
+export component MainWindow inherits Window {
+    title: "Together";
+    icon: @image-url("../../assets/brand/preview/logo-color-256.png");
+    min-width: 860px; min-height: 600px;
+    preferred-width: 1000px; preferred-height: 680px;
+    background: Theme.bg;
+    default-font-family: Theme.font;
+
+    in-out property <int> page: 0;
+    in property <string> version;
+    in property <[SourceItem]> sources;
+    in-out property <int> selected: -1;
+    in property <image> still;
+    in property <float> still-aspect: 0;
+    in property <[RegionItem]> regions;
+    in property <SourceState> source-state: SourceState.none;
+    in property <bool> source-ready: false;     // a source is picked and a still exists
+    in property <bool> grabbing: false;
+    in property <bool> cards-visible: false;
+    in property <int> notice: 0;
+    in-out property <bool> click-through: false;
+    in-out property <int> lang: 0;
+    in-out property <int> theme-mode: 0;
+    in-out property <bool> reduce-motion: false;
+
+    callback refresh-sources();
+    callback select-source(int);
+    callback region-drawn(float, float, float, float);
+    callback remove-region(int);
+    callback refresh-still();
+    callback show-cards();
+    callback hide-cards();
+    callback click-through-changed(bool);
+    callback lang-changed(int);
+    callback theme-changed(int);
+    callback motion-changed(bool);
+    callback dismiss-notice();
+
+    pure function kind-label(k: int) -> string {
+        k == 0 ? Tr.kind-discord : k == 1 ? Tr.kind-telegram : k == 2 ? Tr.kind-browser : Tr.kind-other
+    }
+    pure function notice-text(n: int) -> string {
+        n == 1 ? Tr.notice-grab-failed : n == 2 ? Tr.notice-minimized : n == 3 ? Tr.notice-start-failed
+        : n == 4 ? Tr.notice-need-region : n == 5 ? Tr.notice-need-source : n == 6 ? Tr.notice-overlay-failed
+        : n == 7 ? Tr.notice-window-gone : n == 8 ? Tr.notice-hotkey-failed : ""
+    }
+    pure function state-text(s: SourceState) -> string {
+        s == SourceState.live ? Tr.state-live : s == SourceState.paused ? Tr.state-paused
+        : s == SourceState.lost ? Tr.state-lost : root.grabbing ? Tr.state-grabbing
+        : root.source-ready ? Tr.state-ready : Tr.state-idle
+    }
+    property <string> badge-text: state-text(root.source-state);
+
+    // Keep std-widgets palette (AboutSlint artwork) in sync with the app theme.
+    init => { Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light; }
+    changed dark-theme => { Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light; }
+    property <bool> dark-theme: Theme.dark;
+
+    HorizontalLayout {
+        Rectangle {
+            width: Theme.sidebar-width;
+            background: Theme.sidebar;
+            VerticalLayout {
+                padding: Theme.space-3; padding-top: Theme.space-4; spacing: 2px;
+                HorizontalLayout {
+                    height: 40px; padding-left: Theme.space-3; spacing: Theme.space-2 + 2px; alignment: start;
+                    VerticalLayout { alignment: center; LogoMark { width: 24px; } }
+                    Text { text: "Together"; font-family: Theme.font; font-size: Theme.text-title; font-weight: Theme.weight-semibold; color: Theme.text-primary; vertical-alignment: center; }
+                }
+                Rectangle { height: Theme.space-3; }
+                NavItem { text: Tr.nav-home; icon: Icons.house; selected: root.page == 0; clicked => { root.page = 0; } }
+                NavItem { text: Tr.nav-sources; icon: Icons.app-window; selected: root.page == 1; clicked => { root.page = 1; root.refresh-sources(); } }
+                NavItem { text: Tr.nav-settings; icon: Icons.settings; selected: root.page == 2; clicked => { root.page = 2; } }
+                Rectangle { vertical-stretch: 1; }
+                VerticalLayout {
+                    padding-left: Theme.space-3; padding-right: Theme.space-3; padding-bottom: Theme.space-3; spacing: Theme.space-2;
+                    HorizontalLayout { alignment: start; StatusBadge { state: root.source-state; text-override: root.badge-text; } }
+                }
+                Rectangle { height: 1px; background: Theme.border; }
+                Rectangle { height: Theme.space-2; }
+                NavItem { text: Tr.nav-about; icon: Icons.info; selected: root.page == 3; clicked => { root.page = 3; } }
+            }
+        }
+        Rectangle { width: 1px; background: Theme.border; }
+        Rectangle {
+            horizontal-stretch: 1;
+            VerticalLayout {
+                padding-left: Theme.space-8; padding-right: Theme.space-8;
+                padding-top: Theme.space-5; padding-bottom: Theme.space-6;
+                spacing: Theme.space-4;
+
+                if root.notice != 0: Banner {
+                    tone: Tone.warning; icon: Icons.triangle-exclamation-point;
+                    title: Tr.notice-title; body: root.notice-text(root.notice);
+                    IconButton { icon: Icons.x; label: Tr.close-notice; small: true; clicked => { root.dismiss-notice(); } }
+                }
+
+                // ---------------- Главная ----------------
+                if root.page == 0: VerticalLayout {
+                    spacing: Theme.space-4;
+                    PageHeader { title: Tr.home-title; subtitle: Tr.home-subtitle; }
+                    if root.source-state == SourceState.paused: Banner {
+                        tone: Tone.warning; icon: Icons.pause; title: Tr.paused-title; body: Tr.paused-body;
+                    }
+                    if root.source-state == SourceState.lost: Banner {
+                        tone: Tone.danger; icon: Icons.unplug; title: Tr.lost-title; body: Tr.lost-body;
+                    }
+                    Section {
+                        SectionHeader { title: Tr.cards-title; description: root.cards-visible ? Tr.cards-count + ": " + root.regions.length : Tr.cards-none; }
+                        HorizontalLayout {
+                            spacing: Theme.space-2;
+                            if !root.cards-visible: Button {
+                                kind: ButtonKind.primary; has-icon: true; icon: Icons.eye; text: Tr.show-cards;
+                                enabled: root.source-ready && !root.grabbing && root.regions.length > 0;
+                                clicked => { root.show-cards(); }
+                            }
+                            if root.cards-visible: Button {
+                                has-icon: true; icon: Icons.eye-off; text: Tr.hide-cards;
+                                clicked => { root.hide-cards(); }
+                            }
+                            Button { kind: ButtonKind.ghost; text: Tr.go-sources; has-icon: true; icon: Icons.app-window; clicked => { root.page = 1; root.refresh-sources(); } }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                        SettingRow {
+                            title: Tr.click-through-title; description: Tr.click-through-desc;
+                            Toggle { label: Tr.click-through-title; checked: root.click-through; toggled(v) => { root.click-through = v; root.click-through-changed(v); } }
+                        }
+                    }
+                    if root.click-through: Banner {
+                        tone: Tone.warning; icon: Icons.mouse-pointer-click;
+                        title: Tr.click-through-warn-title; body: Tr.click-through-warn-body;
+                    }
+                    Section {
+                        Step { num: "1"; text: Tr.home-step-1; }
+                        Step { num: "2"; text: Tr.home-step-2; }
+                        Step { num: "3"; text: Tr.home-step-3; }
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                }
+
+                // ---------------- Источники ----------------
+                if root.page == 1: VerticalLayout {
+                    spacing: Theme.space-4;
+                    PageHeader { title: Tr.sources-title; subtitle: Tr.sources-subtitle; }
+                    HorizontalLayout {
+                        spacing: Theme.space-4; vertical-stretch: 1;
+                        VerticalLayout {
+                            width: 270px; spacing: Theme.space-3;
+                            Section {
+                                pad: Theme.space-2; vertical-stretch: 1;
+                                HorizontalLayout {
+                                    padding-left: Theme.space-2; padding-top: Theme.space-1;
+                                    SectionHeader { title: Tr.windows-header; IconButton { icon: Icons.refresh-cw; label: Tr.refresh-list; clicked => { root.refresh-sources(); } } }
+                                }
+                                if root.sources.length == 0: HorizontalLayout { padding: Theme.space-3; Label { text: Tr.no-windows; } }
+                                VerticalLayout {
+                                    spacing: 2px;
+                                    for s[i] in root.sources: SourceRow {
+                                        title: s.process;
+                                        meta: s.width + "×" + s.height;
+                                        kind-label: root.kind-label(s.kind);
+                                        selected: root.selected == i;
+                                        clicked => { root.select-source(i); }
+                                    }
+                                }
+                                Rectangle { vertical-stretch: 1; }
+                            }
+                            HorizontalLayout {
+                                padding-left: Theme.space-1; spacing: Theme.space-2;
+                                Icon { source: Icons.lock; size: 14px; }
+                                Label { text: Tr.privacy-note; font-size: Theme.text-caption; horizontal-stretch: 1; }
+                            }
+                        }
+                        Section {
+                            horizontal-stretch: 1;
+                            SectionHeader {
+                                title: Tr.regions-header; description: Tr.regions-hint;
+                                Button { size: ButtonSize.small; kind: ButtonKind.ghost; has-icon: true; icon: Icons.refresh-cw; text: Tr.refresh-still; enabled: root.selected >= 0 && !root.grabbing; clicked => { root.refresh-still(); } }
+                            }
+                            if root.still-aspect > 0: RegionEditor {
+                                vertical-stretch: 1;
+                                still: root.still; aspect: root.still-aspect; regions: root.regions;
+                                region-drawn(a, b, c, d) => { root.region-drawn(a, b, c, d); }
+                            }
+                            if root.still-aspect <= 0: Rectangle {
+                                vertical-stretch: 1;
+                                Label { text: root.grabbing ? Tr.state-grabbing : Tr.preview-empty; horizontal-alignment: center; vertical-alignment: center; }
+                            }
+                            HorizontalLayout {
+                                spacing: Theme.space-2;
+                                for r[i] in root.regions: Rectangle {
+                                    height: Theme.control-sm; border-radius: Theme.radius-sm; background: Theme.neutral-fill;
+                                    border-width: Theme.border-width; border-color: Theme.border;
+                                    HorizontalLayout {
+                                        padding-left: Theme.space-2 + 2px; padding-right: 2px; spacing: Theme.space-1;
+                                        Text { text: Tr.participant + " " + (i + 1); font-family: Theme.font; font-size: Theme.text-small; color: Theme.text-primary; vertical-alignment: center; }
+                                        VerticalLayout { alignment: center; IconButton { icon: Icons.x; label: Tr.remove-region + " " + (i + 1); small: true; clicked => { root.remove-region(i); } } }
+                                    }
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                                if !root.cards-visible: Button {
+                                    kind: ButtonKind.primary; has-icon: true; icon: Icons.eye; text: Tr.show-cards;
+                                    enabled: root.source-ready && !root.grabbing && root.regions.length > 0;
+                                    clicked => { root.show-cards(); }
+                                }
+                                if root.cards-visible: Button { has-icon: true; icon: Icons.eye-off; text: Tr.hide-cards; clicked => { root.hide-cards(); } }
+                            }
+                        }
+                    }
+                }
+
+                // ---------------- Настройки ----------------
+                if root.page == 2: VerticalLayout {
+                    spacing: Theme.space-4;
+                    PageHeader { title: Tr.settings-title; subtitle: Tr.settings-subtitle; }
+                    Section {
+                        SettingRow {
+                            divider: false; title: Tr.language; description: Tr.language-desc;
+                            Segmented { width: 220px; items: [Tr.lang-ru, Tr.lang-en]; current: root.lang; changed(i) => { root.lang = i; root.lang-changed(i); } }
+                        }
+                        SettingRow {
+                            title: Tr.theme; description: Tr.theme-desc;
+                            Segmented { width: 300px; items: [Tr.theme-system, Tr.theme-dark, Tr.theme-light]; current: root.theme-mode; changed(i) => { root.theme-mode = i; root.theme-changed(i); } }
+                        }
+                        SettingRow {
+                            title: Tr.reduce-motion; description: Tr.reduce-motion-desc;
+                            Toggle { label: Tr.reduce-motion; checked: root.reduce-motion; toggled(v) => { root.reduce-motion = v; root.motion-changed(v); } }
+                        }
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                }
+
+                // ---------------- О программе ----------------
+                if root.page == 3: VerticalLayout {
+                    spacing: Theme.space-4;
+                    PageHeader { title: Tr.about-title; }
+                    Section {
+                        HorizontalLayout {
+                            spacing: Theme.space-4;
+                            Rectangle {
+                                width: 64px; height: 64px; border-radius: 15px; background: Theme.brand;
+                                LogoMark { width: 40px; tint: Theme.brand-ink; }
+                            }
+                            VerticalLayout {
+                                alignment: center; spacing: 2px;
+                                Text { text: "Together"; font-family: Theme.font; font-size: Theme.text-heading; font-weight: Theme.weight-semibold; color: Theme.text-primary; }
+                                Label { text: Tr.about-version + " " + root.version; }
+                                Label { text: Tr.about-tagline; }
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: Theme.space-4;
+                        Section {
+                            horizontal-stretch: 1;
+                            SectionHeader { title: Tr.about-licenses; }
+                            SettingRow { divider: false; title: "Slint"; description: Tr.about-slint; }
+                            SettingRow { title: "Inter"; description: "SIL Open Font License 1.1"; }
+                            SettingRow { title: "Lucide"; description: "ISC, MIT (Feather)"; }
+                        }
+                        Section {
+                            width: 300px;
+                            AboutSlint { height: 150px; }
+                        }
+                    }
+                    Section {
+                        SectionHeader { title: Tr.about-privacy-title; }
+                        Label { text: Tr.about-privacy-body; }
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                }
+            }
+        }
+    }
+}

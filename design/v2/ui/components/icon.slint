@@ -1,0 +1,17 @@
+import { Theme } from "../tokens.slint";
+
+// Icon slot that centers itself on the cross axis of any layout.
+export component Icon inherits Rectangle {
+    in property <image> source;
+    in property <color> tint: Theme.text-secondary;
+    in property <length> size: Theme.icon-sm;
+    in property <angle> rotation: 0deg;
+    width: root.size;
+    min-height: root.size;
+    Image {
+        source: root.source;
+        width: root.size; height: root.size;
+        colorize: root.tint;
+        transform-rotation: root.rotation;
+    }
+}

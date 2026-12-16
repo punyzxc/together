@@ -1,0 +1,21 @@
+import { Theme } from "../tokens.slint";
+
+// Together mark: camera body with a heart cut-out + lens. Geometry = assets/brand/logo-mark.svg.
+export component LogoMark inherits Rectangle {
+    in property <color> tint: Theme.brand;
+    width: 28px;
+    height: self.width * 296 / 456;
+    Path {
+        width: 100%; height: 100%;
+        viewbox-x: 32; viewbox-y: 108; viewbox-width: 456; viewbox-height: 296;
+        fill: root.tint;
+        fill-rule: evenodd;
+        commands: "M104 120H276A64 64 0 0 1 340 184V328A64 64 0 0 1 276 392H104A64 64 0 0 1 40 328V184A64 64 0 0 1 104 120ZM190 336C130 292 108 262 108 232A41 41 0 0 1 190 212A41 41 0 0 1 272 232C272 262 250 292 190 336Z";
+    }
+    Path {
+        width: 100%; height: 100%;
+        viewbox-x: 32; viewbox-y: 108; viewbox-width: 456; viewbox-height: 296;
+        fill: root.tint;
+        commands: "M368 226L442 176Q474 156 474 194V318Q474 356 442 336L368 286Z";
+    }
+}

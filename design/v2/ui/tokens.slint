@@ -1,0 +1,122 @@
+// Together — design tokens v2 (D-10).
+// The ONLY file allowed to contain color literals. Components and screens read Theme.*.
+// Switch palettes with `Theme.dark`; honor OS "reduce motion" with `Theme.reduced-motion`.
+import "../fonts/Inter-Regular.ttf";
+import "../fonts/Inter-Medium.ttf";
+import "../fonts/Inter-SemiBold.ttf";
+
+export global Theme {
+    in-out property <bool> dark: true;
+    in-out property <bool> reduced-motion: false;
+
+    // ---- Palette -------------------------------------------------------------------
+    // Surfaces (back to front): bg < sidebar < surface < elevated.
+    out property <color> bg:             dark ? #1C1D21 : #F6F6F8; // content area
+    out property <color> sidebar:        dark ? #232429 : #EDEDF0; // navigation rail
+    out property <color> surface:        dark ? #2B2D33 : #FFFFFF; // sections, lists
+    out property <color> elevated:       dark ? #34363D : #FFFFFF; // menus, tooltips, popovers
+    out property <color> media:          dark ? #141518 : #E4E5E9; // video/preview wells
+    out property <color> border:         dark ? #41434B : #E2E3E7; // dividers, section outlines (decorative)
+    out property <color> border-strong:  dark ? #7E808A : #80828C; // control outlines, off tracks (>= 3:1)
+
+    out property <color> text-primary:   dark ? #F4F4F5 : #1C1D21;
+    out property <color> text-secondary: dark ? #A5A6AE : #5E606A;
+    out property <color> text-disabled:  dark ? #6E7079 : #A3A5AD; // exempt from AA, never for live info
+
+    out property <color> accent:         dark ? #E58BAF : #B5406E; // fill AND text
+    out property <color> accent-hover:   dark ? #EC9DBD : #A23862;
+    out property <color> accent-pressed: dark ? #D97BA1 : #93325A;
+    out property <color> on-accent:      dark ? #1C1D21 : #FFFFFF; // label on accent fill
+    out property <color> accent-subtle:  dark ? #E58BAF24 : #B5406E14; // selected rows/nav
+    out property <color> focus-ring:     dark ? #E58BAF : #B5406E;
+
+    out property <color> success:        dark ? #57B881 : #1E6F42;
+    out property <color> success-subtle: dark ? #57B88114 : #1E6F4214;
+    out property <color> warning:        dark ? #D9A65A : #8A5A0B;
+    out property <color> warning-subtle: dark ? #D9A65A14 : #8A5A0B14;
+    out property <color> danger:         dark ? #EA7F89 : #B3321F; // dark: was #E06470 (contrast)
+    out property <color> danger-hover:   dark ? #EF939B : #9C2B1B;
+    out property <color> danger-subtle:  dark ? #EA7F8914 : #B3321F14;
+    out property <color> on-danger:      dark ? #1C1D21 : #FFFFFF;
+
+    // Neutral control fill (secondary buttons, selected segment, select box).
+    out property <color> neutral-fill:         dark ? #34363D : #FFFFFF;
+    out property <color> neutral-fill-hover:   dark ? #3C3E46 : #F2F2F5;
+    out property <color> neutral-fill-pressed: dark ? #44464F : #E8E8EC;
+
+    // State layers, painted over any surface.
+    out property <color> hover-layer:    dark ? #FFFFFF0D : #1C1D210A;
+    out property <color> selected-layer: dark ? #FFFFFF14 : #1C1D2110; // selected nav/rows (neutral, not maroon)
+    out property <color> pressed-layer:  dark ? #FFFFFF17 : #1C1D2114;
+    out property <color> control-fill:   dark ? #1C1D21 : #FFFFFF; // inputs, segmented track
+    out property <color> knob:           dark ? #F4F4F5 : #FFFFFF; // toggle/slider thumb
+    out property <color> shadow:         dark ? #0000005C : #1C1D2124;
+    out property <color> scrim:          dark ? #1C1D21B8 : #F6F6F8C7; // paused/lost veil on media
+
+    // Brand (logo only, identical in both themes; not for text).
+    out property <color> brand: #E58BAF;
+    out property <color> brand-ink: #1C1D21;
+
+    // User-chosen frame colors (Оформление). Data, not theme: same in both themes.
+    out property <[color]> swatches: [#E58BAF, #F4F4F5, #1C1D21, #8FB8E8, #57B881, #E8C26A];
+
+    // ---- Spacing (4 px grid) -----------------------------------------------------------
+    out property <length> space-1: 4px;
+    out property <length> space-2: 8px;
+    out property <length> space-3: 12px;
+    out property <length> space-4: 16px;
+    out property <length> space-5: 20px;
+    out property <length> space-6: 24px;
+    out property <length> space-8: 32px;
+    out property <length> space-10: 40px;
+
+    // ---- Radii ---------------------------------------------------------------------------
+    out property <length> radius-xs: 4px;   // badges, keycaps, checkmarks
+    out property <length> radius-sm: 6px;   // buttons, inputs, segmented items
+    out property <length> radius-md: 8px;   // rows, nav items, media tiles, menus
+    out property <length> radius-lg: 12px;  // sections
+    out property <length> radius-full: 999px;
+
+    // ---- Sizes ---------------------------------------------------------------------------
+    out property <length> control-sm: 28px;
+    out property <length> control-md: 32px;
+    out property <length> control-lg: 40px;
+    out property <length> row-height: 44px;
+    out property <length> icon-sm: 16px;
+    out property <length> icon-md: 20px;
+    out property <length> icon-lg: 24px;
+    out property <length> sidebar-width: 224px;
+    out property <length> border-width: 1px;
+    out property <length> focus-width: 2px;
+
+    // ---- Typography (Inter) -------------------------------------------------------------
+    out property <string> font: "Inter";
+    out property <length> text-caption: 12px;  // 400/500, lh 16
+    out property <length> text-small: 13px;    // 400, lh 18 — secondary lines, control labels
+    out property <length> text-body: 14px;     // 400, lh 20 — default
+    out property <length> text-title: 15px;    // 600, lh 20 — section titles, emphasized rows
+    out property <length> text-heading: 20px;  // 600, lh 28 — page titles (largest in app)
+    out property <length> text-display: 18px;  // 600, lh 24 — empty-state title
+    out property <int> weight-regular: 400;
+    out property <int> weight-medium: 500;
+    out property <int> weight-semibold: 600;
+    out property <float> line-body: 1.2;       // line-height-factor for wrapped text (~20px at 14px)
+
+    // ---- Elevation (dark offset shadows only; never colored, never glow) --------------
+    out property <length> shadow-popover-blur: 16px;
+    out property <length> shadow-popover-y: 4px;
+    out property <length> shadow-raised-blur: 2px;  // toggle knob, slider thumb
+    out property <length> shadow-raised-y: 1px;
+}
+
+// Motion tokens live in their own global (easing-typed properties cannot be exposed to Rust).
+// Durations collapse to 0 when Theme.reduced-motion is set (OS "Show animations" off).
+export global Motion {
+    // Functional only. No idle loops; zero when reduced motion is requested.
+    out property <duration> dur-fast: Theme.reduced-motion ? 0ms : 90ms;   // hover, press color
+    out property <duration> dur-base: Theme.reduced-motion ? 0ms : 160ms;  // toggle, selection, badges
+    out property <duration> dur-slow: Theme.reduced-motion ? 0ms : 220ms;  // page/panel switch, popovers
+    out property <easing> ease-out: cubic-bezier(0.23, 1, 0.32, 1);     // enter, movement
+    out property <easing> ease-in-out: cubic-bezier(0.65, 0, 0.35, 1); // on-screen state change
+    out property <easing> ease-color: ease;                              // color fades
+}

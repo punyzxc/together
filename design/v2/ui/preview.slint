@@ -1,0 +1,37 @@
+// Design preview root: one window, any screen, any theme/state. Rendered offscreen by ../preview.
+import { Theme } from "tokens.slint";
+import { SourceState } from "components/state.slint";
+import { AppShell } from "screens/shell.slint";
+import { HomeScreen } from "screens/home.slint";
+import { SourcesScreen } from "screens/sources.slint";
+import { AppearanceScreen } from "screens/appearance.slint";
+import { LayoutsScreen } from "screens/layouts.slint";
+import { SettingsScreen } from "screens/settings.slint";
+import { AboutScreen } from "screens/about.slint";
+import { GalleryControls, GalleryPatterns } from "screens/gallery.slint";
+
+export { Theme, SourceState }
+
+// screen: 0 Главная, 1 Источники, 2 Оформление, 3 Раскладки, 4 Настройки, 5 О программе,
+//         6 gallery (controls), 7 gallery (patterns).
+export component Preview inherits Window {
+    in property <int> screen: 0;
+    in property <SourceState> state: SourceState.live;
+    in property <bool> click-through: false;
+    width: 1100px; height: 720px;
+    background: Theme.bg;
+    default-font-family: Theme.font;
+
+    if root.screen < 6: AppShell {
+        page: root.screen;
+        source-state: root.state;
+        if root.screen == 0: HomeScreen { state: root.state; click-through: root.click-through; }
+        if root.screen == 1: SourcesScreen { state: root.state; }
+        if root.screen == 2: AppearanceScreen { }
+        if root.screen == 3: LayoutsScreen { }
+        if root.screen == 4: SettingsScreen { }
+        if root.screen == 5: AboutScreen { }
+    }
+    if root.screen == 6: GalleryControls { }
+    if root.screen == 7: GalleryPatterns { }
+}
