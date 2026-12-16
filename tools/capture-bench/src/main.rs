@@ -1,7 +1,8 @@
 //! capture-bench: runs capture + overlay scenarios entirely OFF-SCREEN against an own test
 //! source and verifies by reading back each card's back buffer (no screenshots, no frames on disk).
 //!
-//! Usage: `capture-bench run [--metrics-secs N]` (orchestrator) or `capture-bench source ...` (internal).
+//! Usage: `capture-bench run [--metrics-secs N]` (orchestrator), `capture-bench adapters [--pid N]... [--sample-ms N] [--watch SECS]`
+//! (GPU adapter report) or `capture-bench source ...` (internal).
 
 use capture_bench::{scenarios, source};
 use std::time::Duration;
@@ -34,6 +35,42 @@ fn main() {
             });
             std::process::exit(code);
         }
+        Some("adapters") => {
+            use capture_bench::adapters as ad;
+            let parsed = (
+                ad::parse_watch(&args),
+                ad::parse_pids(&args),
+                ad::parse_sample_ms(&args),
+            );
+            let (watch, pids, sample_ms) = match parsed {
+                (Ok(w), Ok(p), Ok(m)) => (w, p, m),
+                (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => {
+                    eprintln!("ERROR: {e}");
+                    std::process::exit(2);
+                }
+            };
+            // SAFETY: process-wide DPI mode set before any output rect is read.
+            unsafe {
+                let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            }
+            match ad::collect(&pids, sample_ms) {
+                Ok(r) => print!("{}", ad::format_report(&r)),
+                Err(e) => {
+                    eprintln!("ERROR: {e}");
+                    std::process::exit(1);
+                }
+            }
+            if let Some(w) = watch {
+                print!("{}", ad::watch_header(w));
+                match ad::watch(w.effective) {
+                    Ok(line) => print!("{line}"),
+                    Err(e) => {
+                        eprintln!("ERROR: {e}");
+                        std::process::exit(1);
+                    }
+                }
+            }
+        }
         Some("run") => {
             // SAFETY: process-wide DPI mode set before any window exists.
             unsafe {
@@ -57,7 +94,7 @@ fn main() {
             }
         }
         _ => {
-            eprintln!("usage: capture-bench run [--metrics-secs N]");
+            eprintln!("usage: capture-bench run [--metrics-secs N] | adapters [--pid N]... [--sample-ms N] [--watch SECS]");
             std::process::exit(64);
         }
     }
