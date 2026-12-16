@@ -1,0 +1,23 @@
+{
+  "id": "clean",
+  "version": 1,
+  "names": {
+    "ru": "Чистый",
+    "en": "Clean"
+  },
+  "appearance": {
+    "version": 1,
+    "shape": "rounded",
+    "frame": "none",
+    "border_color": "#E6E6EA",
+    "border_width": 0,
+    "radius": 16,
+    "padding": 0,
+    "decor_opacity": 1,
+    "decor_scale": 1,
+    "shadow": true,
+    "filter": "none",
+    "intensity": 0,
+    "preset_id": "minimal"
+  }
+}
