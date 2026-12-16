@@ -4,12 +4,15 @@
 //! All windows live on one dedicated overlay thread (MTA, own message loop). The public types
 //! are thread-safe handles that talk to it over a channel and a wake-up event.
 
+mod aspect;
 mod gfx;
 mod host;
+mod mask;
 mod window;
 
 pub use gfx::Readback;
 pub use host::{
-    CardConfig, CardHandle, FpsCap, FrameInput, FrameSlot, OverlayError, OverlayHost, Result,
+    CardBounds, CardConfig, CardHandle, FpsCap, FrameInput, FrameSlot, OverlayError, OverlayHost,
+    Result,
 };
 pub use window::MIN_CARD_SIZE;
