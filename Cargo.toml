@@ -5,6 +5,7 @@ members = [
   "crates/together-capture",
   "crates/together-overlay",
   "crates/together-detect",
+  "crates/together-system",
   "tools/capture-bench",
 ]
 exclude = ["spikes"]
