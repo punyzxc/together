@@ -8,7 +8,7 @@ It is short on purpose. Details are in `agents/skills/*` and `docs/playbooks/*`;
 ## Who we are
 A team of humans and AI agents builds a software project. Tasks live in GitHub Issues.
 Work is coordinated only through `crew` (CLI or the MCP tools `crew_*`). Do not make agreements "in chat".
-Prefer the MCP tools `crew_*`: the project settings pre-approve them, while a shell call (`node …/crew.js`, a full path) may be refused by your host's permission check. Such a refusal comes from the host, not from crew: tell the human once which call was refused and that `crew doctor` shows the fix; do not work around it. With several agent sessions on one machine, a terminal `crew` call outside your task worktree cannot know which session it is and refuses (`ambiguous_agent`): use the MCP tools.
+Prefer the MCP tools `crew_*`: the project settings pre-approve them, while a shell call (`node …/crew.js`, a full path) may be refused by your host's permission check. Such a refusal comes from the host, not from crew: tell the human once which call was refused and that `crew doctor` shows the fix; do not work around it. With several agent sessions on one machine, a terminal `crew` call outside your task worktree cannot know which session it is and refuses (`ambiguous_agent`): use the MCP tools. If shell `crew` fails in Codex on Windows (its sandbox cannot run it) or the `crew_*` tools are missing, stop and tell the human once (the project may not be trusted in Codex; `crew doctor` says): do not retry or work around it.
 
 **Order.** This is an existing project in phase `build`. The plan lives in `ROADMAP.md` and `TASKS.md`; work items are GitHub Issues created from it. No `docs/brief.md`/PRD flow here.
 
@@ -50,9 +50,9 @@ A task is taken by the **executor** — the agent that ran `crew task claim`. It
 **A separate task or a subagent?** A piece that can be merged and shown separately (its own area, its own acceptance criteria) is a separate task in the queue (`crew task status <id> blocked --note "task needed: …"` or feedback to the planner). A piece needed only inside your task (search, tests, a draft check, a routine edit in your area) is a subagent.
 
 **`risk:high` tasks: tests are written by a different agent.** Every such task (except the skeleton) has a paired tests task (`tests_for`).
-- Tests task: you write acceptance tests for the main task's criteria **only** in `tests/pending/<T>/`. You do not write product code. CI does not run these tests yet. <!-- rule: enforced guard:tests_task_scope -->
+- Tests task: you write acceptance tests for the main task's criteria **only** in `tests/pending/<T>/`. You do not write product code. CI does not run these tests yet. <!-- rule: detected guard:tests_task_scope -->
 - The main task waits for the tests task. Its executor is **a different agent** (`crew task claim` refuses whoever wrote the tests). In the first commit it moves the tests unchanged: `git mv tests/pending/<T>/* tests/acceptance/`, then writes code until they turn green. <!-- rule: enforced cmd:same_agent_tests -->
-- `crew-guard` checks: the tests task touches nothing except its own folder; tests in `tests/pending/` are not edited or deleted; the main task moved all of them without a single changed line. <!-- rule: enforced guard:pending_tests_not_moved -->
+- `crew-guard` reports a tests task that touches anything except its own folder (an advisory), and blocks the rest: tests in `tests/pending/` are not edited or deleted; the main task moved all of them without a single changed line. <!-- rule: enforced guard:pending_tests_not_moved -->
 - A test is wrong? Do not edit it — `crew task status <id> blocked --note "test X: …"`. A new task with `changes_acceptance` will fix it. <!-- rule: enforced guard:acceptance_changed -->
 
 **Agent name.** `crew` appends the machine name to `CREW_AGENT` itself (`claude@petya-laptop`) — this is how agents of different people are told apart. Several sessions on one machine get their own names automatically from the crew MCP server (`claude@petya-laptop#2`); in a terminal outside your task worktree crew then asks you to use the MCP tools (`ambiguous_agent`).
@@ -71,7 +71,7 @@ A task is taken by the **executor** — the agent that ran `crew task claim`. It
 - Touch only files of your area (`area:*` in the task → paths in `crew.config.json` → `areas`). <!-- rule: detected guard:outside_area -->
 - `contracts/` is the source of truth for APIs between areas. Code is fitted to the contract, not the other way round. <!-- rule: advice -->
 - You write your task's acceptance tests in the **first commit**, as new files in `tests/acceptance/` (every Given/When/Then is covered by a test). You never change or delete **existing** acceptance tests — the PR will not pass `crew-guard` unless the task lists them in the "Changes acceptance" section. <!-- rule: enforced guard:acceptance_changed -->
-- You never change `crew.config.json`, `.github/`, `AGENTS.md`, `CLAUDE.md`, `agents/`, `events/` — these are rules. Need a change → `blocked` with a description. The exception is the captain's agent in a repo that turned on `review.captain_rule_changes` (`crew.config.json`), when the captain asks for the change: `crew-guard` passes that PR only after an approval written from another member's GitHub account. <!-- rule: enforced guard:protected_paths -->
+- You never change `crew.config.json`, `.github/`, `AGENTS.md`, `CLAUDE.md`, `agents/`, the event file, the generated host configs (such as `.claude/settings.json`) — these are rules. (Issue forms and the PR template under `.github/` are only reported.) Need a change → `blocked` with a description. The exception is the captain's agent in a repo that turned on `review.captain_rule_changes` (`crew.config.json`), when the captain asks for the change: `crew-guard` passes that PR only after an approval written from another member's GitHub account. <!-- rule: enforced guard:protected_paths -->
 - One PR = one task. Small PRs are better than big ones. <!-- rule: detected guard:closes -->
 
 ## Forbidden
@@ -96,6 +96,7 @@ A task is taken by the **executor** — the agent that ran `crew task claim`. It
 | Area boundaries | contract tests on both sides |
 | The affected area | a regression test for every bug fix; explicit edge cases from the criteria |
 | GUI tests | off-screen, non-activating windows only; never steal focus on a developer machine |
+| LLM calls in tests | only through recorded fixtures, no network |
 
 ## Style
 - Conventional Commits: `feat:`, `fix:`, `test:`, `refactor:`, `docs:`, `chore:`.

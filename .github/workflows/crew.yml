@@ -42,8 +42,26 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Install agent-crew (npm, pinned version)
         run: npm install -g "${{ vars.CREW_HARNESS }}"
-      - name: Generated configs are up to date
-        run: crew adapters build --check --json
+      # Drift is advisory. Defer other errors until the product checks have run.
+      - name: Check generated configs
+        id: drift
+        run: |
+          if ! out=$(crew adapters build --check --json); then
+            printf '%s\n' "$out"
+            code=$(printf '%s' "$out" | node -e 'console.log(JSON.parse(require("node:fs").readFileSync(0, "utf8")).error?.code || "unknown")') || code=not_json
+            if [ "$code" = "adapters_stale" ]; then
+              echo '::warning::Generated agent files are out of date. Run `crew adapters build` and commit the result.'
+              {
+                echo '### Generated configs are out of date'
+                echo
+                echo 'Run `crew adapters build`, then commit the changed files.'
+              } >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::error::Generated config check failed ($code). See the build output above."
+              echo "Generated config check failed ($code). See the build log." >> "$GITHUB_STEP_SUMMARY"
+              echo "failed=true" >> "$GITHUB_OUTPUT"
+            fi
+          fi
       # On PRs the checks come from the base commit: an agent cannot "go green" by replacing check in crew.config.json with true.
       # On push to main there is no base - crew.config.json from the commit itself is used.
       - name: crew.config.json from the base commit (PR only)
@@ -61,6 +79,9 @@ jobs:
       - name: Event-mode compliance check (no-op unless event mode is configured)
         env: { GH_TOKEN: "${{ github.token }}" }
         run: crew compliance check --json
+      - name: Fail on generated config check errors
+        if: always() && steps.drift.outputs.failed == 'true'
+        run: exit 1
 
   sweep:
     if: github.event_name == 'schedule'
@@ -81,11 +102,31 @@ jobs:
       # A same-vendor review is counted via fallback_minutes, but the status will not recompute without an event.
       # Every 15 minutes we recompute crew-guard for open PRs (code and config come from main, PR code is not executed).
       - name: Recompute crew-guard for open PRs
+        id: recompute
         env: { GH_TOKEN: "${{ github.token }}", CREW_HARNESS: "${{ vars.CREW_HARNESS }}" }
         run: |
-          for n in $(gh pr list --state open --json number --jq '.[].number'); do
-            crew guard --pr "$n" --report --json > /dev/null || true
+          # crew guard exits non-zero for a legitimately red PR too (error code guard_failed): that is normal.
+          # Any other error code, or output that is not JSON, is collected and shown in the step summary.
+          if ! prs=$(gh pr list --state open --limit 1000 --json number --jq '.[].number'); then
+            echo "::warning::Could not list open PRs. Skipping merge-ready."
+            echo 'gh pr list failed. Skipping guard recomputation and merge-ready for this sweep.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "listed=true" >> "$GITHUB_OUTPUT"
+          problems=""
+          for n in $prs; do
+            rc=0
+            out=$(crew guard --pr "$n" --report --json 2>/dev/null) || rc=$?
+            code=$(printf '%s' "$out" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);console.log(j.error?j.error.code:"")}catch{console.log("not_json")}})')
+            if [ -z "$code" ] && [ "$rc" -ne 0 ]; then code="exit_$rc"; fi
+            if [ -n "$code" ] && [ "$code" != "guard_failed" ]; then
+              problems="$problems- PR #$n: $code"$'\n'
+            fi
           done
+          if [ -n "$problems" ]; then
+            echo "::warning::crew guard could not be recomputed for some PRs, see the step summary"
+            { echo '### crew guard could not be recomputed for these PRs'; echo; printf '%s' "$problems"; } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       # Together: PRs are merged only by the human owner, so the scheduled "crew merge-ready" step is removed.
 
