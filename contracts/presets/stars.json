@@ -1,0 +1,23 @@
+{
+  "id": "stars",
+  "version": 1,
+  "names": {
+    "ru": "Звёзды",
+    "en": "Stars"
+  },
+  "appearance": {
+    "version": 1,
+    "shape": "rounded",
+    "frame": "stars",
+    "border_color": "#F2C94C",
+    "border_width": 3,
+    "radius": 20,
+    "padding": 6,
+    "decor_opacity": 0.9,
+    "decor_scale": 1,
+    "shadow": true,
+    "filter": "brightness",
+    "intensity": 0.2,
+    "preset_id": null
+  }
+}

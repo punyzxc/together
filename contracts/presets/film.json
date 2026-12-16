@@ -1,0 +1,23 @@
+{
+  "id": "film",
+  "version": 1,
+  "names": {
+    "ru": "Плёнка",
+    "en": "Film"
+  },
+  "appearance": {
+    "version": 1,
+    "shape": "rect",
+    "frame": "film_strip",
+    "border_color": "#1B1B1F",
+    "border_width": 12,
+    "radius": 2,
+    "padding": 6,
+    "decor_opacity": 1,
+    "decor_scale": 1,
+    "shadow": true,
+    "filter": "vhs",
+    "intensity": 0.5,
+    "preset_id": null
+  }
+}
