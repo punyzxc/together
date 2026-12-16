@@ -1,0 +1,23 @@
+{
+  "id": "soft",
+  "version": 1,
+  "names": {
+    "ru": "Мягкий",
+    "en": "Soft"
+  },
+  "appearance": {
+    "version": 1,
+    "shape": "rounded",
+    "frame": "thin",
+    "border_color": "#F4B6C8",
+    "border_width": 2,
+    "radius": 28,
+    "padding": 4,
+    "decor_opacity": 1,
+    "decor_scale": 1,
+    "shadow": true,
+    "filter": "soft_light",
+    "intensity": 0.4,
+    "preset_id": null
+  }
+}

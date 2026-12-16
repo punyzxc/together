@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod layout;
+
 /// Opaque identifier of a capture source (one selected window).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SourceId(pub u64);

@@ -99,3 +99,7 @@ target\release\capture-bench.exe run [--metrics-secs 10] [--probe]
 
 ## TODO (проверяющий T-12, низкий приоритет)
 `together-capture/src/session.rs` (~542): обработчик `FrameArrived` в гонке с остановкой может пересоздать `persist` после обнуления. Не правился (вне разрешённых путей T-15).
+
+## Privacy-тесты (T-44, #36)
+Файл `tools/capture-bench/tests/privacy/main.rs`. `cargo test -p capture-bench --test privacy` (и `cargo test --workspace`) запускает только быстрые проверки без GPU: сканер логов находит маркер (UTF-8, UTF-16LE/BE, внутри строки) и не срабатывает на чистом выводе; детектор сокетов видит собственные UDP/TCP-сокеты процесса.
+Прогоны bench с 2 карточками требуют GPU и интерактивную сессию, поэтому `#[ignore]`: `cargo test -p capture-bench --test privacy -- --ignored` (probe ~35 с, полный прогон ~55 с; окна вне экрана, без активации). Проверяют: нет файлов в песочнице cwd/TEMP/APPDATA и новых своих/медиа-файлов в реальном TEMP и каталоге Together, маркер заголовка окна отсутствует в stdout/stderr, нет TCP/UDP-сокетов у bench и дочерних процессов.
