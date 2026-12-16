@@ -250,7 +250,7 @@ impl CardSurface {
         readback: bool,
     ) -> Result<Option<Readback>> {
         let (shape_id, radius) = match dp.shape {
-            Shape::Rect => (0.0, 0.0),
+            Shape::Rect | Shape::Square => (0.0, 0.0),
             Shape::Rounded { radius } => (0.0, radius.max(0.0)),
             Shape::Circle => (1.0, 0.0),
             Shape::Oval => (2.0, 0.0),

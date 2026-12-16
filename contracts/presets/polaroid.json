@@ -1,0 +1,23 @@
+{
+  "id": "polaroid",
+  "version": 1,
+  "names": {
+    "ru": "Полароид",
+    "en": "Polaroid"
+  },
+  "appearance": {
+    "version": 1,
+    "shape": "rect",
+    "frame": "polaroid",
+    "border_color": "#F5F1E8",
+    "border_width": 10,
+    "radius": 4,
+    "padding": 12,
+    "decor_opacity": 1,
+    "decor_scale": 1,
+    "shadow": true,
+    "filter": "warm",
+    "intensity": 0.3,
+    "preset_id": "polaroid"
+  }
+}
