@@ -1,0 +1,129 @@
+{
+  "version": 1,
+  "performance_mode": "quality",
+  "theme": "dark",
+  "autostart": false,
+  "tray": {
+    "enabled": true,
+    "close_to_tray": true,
+    "start_minimized": false
+  },
+  "privacy": {
+    "remember_sources": true,
+    "save_frames": false,
+    "send_telemetry": false
+  },
+  "hotkeys": {
+    "toggle_click_through": "Ctrl+Alt+C",
+    "toggle_cards": "Ctrl+Alt+H",
+    "open_window": "Ctrl+Alt+T"
+  },
+  "sources": [
+    {
+      "id": "call-1",
+      "kind": "discord",
+      "match": {
+        "process_name": "Discord.exe",
+        "window_title": "Call"
+      }
+    }
+  ],
+  "regions": [
+    {
+      "id": "tile-1",
+      "source_id": "call-1",
+      "rect": {
+        "x": 0,
+        "y": 0,
+        "w": 0.5,
+        "h": 0.5
+      }
+    },
+    {
+      "id": "tile-2",
+      "source_id": "call-1",
+      "rect": {
+        "x": 0.5,
+        "y": 0,
+        "w": 0.5,
+        "h": 0.5
+      }
+    }
+  ],
+  "cards": [
+    {
+      "id": "card-1",
+      "region_id": "tile-1",
+      "label": "Участник 1",
+      "visible": true,
+      "appearance": {
+        "version": 1,
+        "shape": "rounded",
+        "frame": "thin",
+        "border_color": "#FF80AB",
+        "border_width": 2,
+        "radius": 16,
+        "padding": 4,
+        "decor_opacity": 1,
+        "decor_scale": 1,
+        "shadow": true,
+        "filter": "none",
+        "intensity": 0,
+        "preset_id": null
+      },
+      "placement": {
+        "x": 40,
+        "y": 80,
+        "width": 320,
+        "height": 180,
+        "monitor": "display-1",
+        "window_opacity": 1,
+        "click_through": false,
+        "z_order": 0,
+        "locked": false
+      }
+    },
+    {
+      "id": "card-2",
+      "region_id": "tile-2",
+      "label": "Участник 2",
+      "visible": true,
+      "appearance": {
+        "version": 1,
+        "shape": "circle",
+        "frame": "none",
+        "border_color": "#FF80AB",
+        "border_width": 2,
+        "radius": 16,
+        "padding": 4,
+        "decor_opacity": 1,
+        "decor_scale": 1,
+        "shadow": true,
+        "filter": "none",
+        "intensity": 0,
+        "preset_id": "minimal"
+      },
+      "placement": {
+        "x": -400,
+        "y": 80,
+        "width": 320,
+        "height": 180,
+        "monitor": "display-1",
+        "window_opacity": 1,
+        "click_through": false,
+        "z_order": 1,
+        "locked": false
+      }
+    }
+  ],
+  "layouts": [
+    {
+      "id": "layout-1",
+      "name": "Основной",
+      "card_ids": [
+        "card-1",
+        "card-2"
+      ]
+    }
+  ]
+}

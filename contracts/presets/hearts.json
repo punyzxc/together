@@ -1,0 +1,23 @@
+{
+  "id": "hearts",
+  "version": 1,
+  "names": {
+    "ru": "Сердечки",
+    "en": "Hearts"
+  },
+  "appearance": {
+    "version": 1,
+    "shape": "heart",
+    "frame": "hearts",
+    "border_color": "#E8648C",
+    "border_width": 4,
+    "radius": 0,
+    "padding": 6,
+    "decor_opacity": 0.9,
+    "decor_scale": 1,
+    "shadow": true,
+    "filter": "none",
+    "intensity": 0,
+    "preset_id": null
+  }
+}
