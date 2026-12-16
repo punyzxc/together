@@ -11,8 +11,8 @@ mod error;
 mod session;
 
 pub use content_state::{
-    ContentDetector, ContentState, DetectorConfig, LumaGrid, LumaSampler, MAX_GRID_SIDE,
-    SAMPLE_INTERVAL,
+    ContentDetector, ContentState, DetectorConfig, FreezeConfig, FreezeDetector, FreezeReason,
+    FreezeState, LumaGrid, LumaSampler, MAX_GRID_SIDE, SAMPLE_INTERVAL,
 };
 pub use device::GpuDevice;
 pub use error::{CaptureError, Result};
