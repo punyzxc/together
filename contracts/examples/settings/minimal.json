@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "performance_mode": "balanced",
   "theme": "system",
   "autostart": false,
@@ -8,10 +8,18 @@
     "close_to_tray": true,
     "start_minimized": false
   },
+  "ui": {
+    "language": "system",
+    "subtitle_space": true,
+    "same_look": true,
+    "reduce_motion": "system"
+  },
   "privacy": {
     "remember_sources": true,
     "save_frames": false,
-    "send_telemetry": false
+    "send_telemetry": false,
+    "auto_show": false,
+    "hide_from_capture": true
   },
   "hotkeys": {
     "toggle_click_through": "Ctrl+Alt+C",
