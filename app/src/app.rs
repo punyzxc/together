@@ -468,6 +468,7 @@ impl App {
                 // "Participant 2" is the second card, whatever its slot; a new set starts over.
                 self.cards = slots;
                 ui.set_only_me(self.cards == [ME]);
+                ui.set_me_here(self.cards.contains(&ME));
                 ui.set_chosen(-1);
                 self.show_people(ui);
                 self.show_choices(ui);

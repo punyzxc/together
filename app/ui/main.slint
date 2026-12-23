@@ -124,6 +124,7 @@ export component MainWindow inherits Window {
     in property <float> still-aspect;
     in property <[Mark]> marks;
     in property <bool> by-hand;
+    in property <bool> me-here;              // the own card is on the screen
     in property <bool> only-me;              // the own card is the only one: no call is needed
     property <bool> calm: status == Status.live || (only-me && (status == Status.no-call || status == Status.looking || status == Status.no-cameras));
     in property <bool> own;                  // Together uses the own camera
@@ -199,9 +200,12 @@ export component MainWindow inherits Window {
             if root.status == Status.no-cameras: PlainButton { text: Tr.mark; clicked => { root.open-marking(); } }
             if root.status == Status.no-call: PlainButton { text: Tr.source; clicked => { root.open-windows(); } }
             if root.status == Status.frozen && root.sleepy: MainButton { text: Tr.wake-now; clicked => { root.page = 4; } }
-            if root.status == Status.idle && !root.own: PlainButton { text: Tr.own-now; clicked => { root.own-now(); } }
-            if root.own-note != "": Words { text: root.own-note; color: Theme.text; }
-            if root.status == Status.idle: MainButton { text: Tr.show; clicked => { root.main-action(); } }
+            if root.own-note != "": Rectangle {
+                background: Theme.warning; border-radius: Theme.r-tile;
+                VerticalLayout { padding: 10px; Words { text: root.own-note; font-size: Theme.t-small; color: Theme.on-warning; } }
+            }
+            if !(root.status == Status.frozen && root.sleepy): MainButton { text: Tr.own-now; clicked => { root.own-now(); } }
+            if root.status == Status.idle: PlainButton { text: Tr.show; clicked => { root.main-action(); } }
             if root.status != Status.idle: PlainButton { text: Tr.cancel; clicked => { root.cancel(); } }
         }
     }
@@ -265,7 +269,11 @@ export component MainWindow inherits Window {
             for s[i] in [Tr.place-corners, Tr.place-right, Tr.place-left, Tr.place-top]: PlaceTile { label: s; kind: i; clicked => { root.pick-place(i); } }
         }
         Rectangle { vertical-stretch: 1; }
-        PlainButton { text: Tr.hide; clicked => { root.cancel(); } }
+        HorizontalLayout {
+            spacing: 8px;
+            if !root.me-here && root.own-note == "": MainButton { horizontal-stretch: 1; text: Tr.own-short; clicked => { root.own-now(); } }
+            PlainButton { horizontal-stretch: 1; height: 46px; text: Tr.hide; clicked => { root.cancel(); } }
+        }
     }
 
     // ------------------------------------------------------------ settings

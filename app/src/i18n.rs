@@ -40,8 +40,8 @@ macro_rules! strings {
 }
 
 strings! {
-    set_idle, "idle", "Начните звонок с камерами", "Start a call with cameras on";
-    set_idle_hint, "idle-hint", "Together найдёт его и покажет вас поверх любых окон. Дальше будет делать это сам, отключить можно в настройках.", "Together finds it and shows you on top of any window. From then on it does this by itself; you can turn that off in the settings.";
+    set_idle, "idle", "Вы и друзья поверх любых окон", "You and your friends on top of any window";
+    set_idle_hint, "idle-hint", "Покажите себя прямо с камеры или найдите звонок в Discord. Дальше Together ждёт звонка сам, отключить можно в настройках.", "Show yourself straight from your camera, or find the call in Discord. From then on Together waits for calls by itself; you can turn that off in the settings.";
     set_looking, "looking", "Ищу звонок", "Looking for the call";
     set_looking_hint, "looking-hint", "Обычно хватает пары секунд.", "It usually takes a couple of seconds.";
     set_no_call, "no-call", "Жду звонок", "Waiting for a call";
@@ -62,7 +62,7 @@ strings! {
     set_failed, "failed", "Не получилось вывести картинку", "The picture could not be shown";
     set_failed_hint, "failed-hint", "Пробую ещё раз. Если не пройдёт, обновите драйвер видеокарты.", "Trying again. If it keeps failing, update the graphics driver.";
     set_live, "live", "Камеры на экране", "Cameras are on screen";
-    set_show, "show", "Показать камеры", "Show the cameras";
+    set_show, "show", "Найти звонок", "Find the call";
     set_cancel, "cancel", "Отмена", "Cancel";
     set_hide, "hide", "Убрать с экрана", "Take off the screen";
     set_settings, "settings", "Настройки", "Settings";
@@ -105,8 +105,9 @@ strings! {
     set_own, "own", "Своя камера", "Own camera";
     set_own_hint, "own-hint", "Маску увидят все в звонке, а ваша карточка не остановится.", "Everyone in the call sees your mask, and your card never stops.";
     set_own_now, "own-now", "Показать мою камеру", "Show my camera";
+    set_own_short, "own-short", "Моя камера", "My camera";
     set_own_title, "own-title", "Своя камера", "Own camera";
-    set_own_text, "own-text", "Together сам берёт вашу камеру и рисует маску. Кнопка «Показать камеры» сразу выводит вас на экран, Discord для этого не нужен.", "Together uses your camera itself and draws the mask. \"Show the cameras\" puts you on the screen at once, without Discord.";
+    set_own_text, "own-text", "Together сам берёт вашу камеру и рисует маску. Кнопка «Показать мою камеру» сразу выводит вас на экран, Discord для этого не нужен.", "Together uses your camera itself and draws the mask. \"Show my camera\" puts you on the screen at once, without Discord.";
     set_own_step, "own-step", "Чтобы маску видели в звонке, выберите в Discord камеру Together: Настройки, Голос и видео, Камера. Нет в списке? Перезапустите Discord.", "To show the mask in the call, choose the camera Together in Discord: Settings, Voice & Video, Camera. Not in the list? Restart Discord.";
     set_own_private, "own-private", "Камера работает, пока вы на экране или вас смотрит звонок. Видео не сохраняется. Пока в Discord выбрана камера Together, программа должна быть запущена.", "The camera only runs while you are on the screen or the call watches you. Nothing is saved. While Discord uses the camera Together, this program has to run.";
     set_own_which, "own-which", "Какую камеру взять", "Which camera to use";

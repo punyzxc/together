@@ -12,7 +12,7 @@
 
 Вы созвонились, включили камеры и открыли фильм. Окно звонка пропало за ним. Together находит звонок, находит в нём камеры и показывает каждого отдельной карточкой поверх всего остального. Карточку можно перетащить, изменить колесом мыши, сделать круглой или сердечком, украсить бантом, а на лицо надеть маску.
 
-Настройка одна: нажать «Показать камеры». Дальше программа сама ждёт звонка и сама убирает карточки, когда он закончился.
+Настройка одна: нажать «Показать мою камеру» или «Найти звонок». Дальше программа сама ждёт звонка и сама убирает карточки, когда он закончился.
 
 <p align="center"><img src="docs/images/window.png" alt="Окно программы: начало, звонок в светлой и тёмной теме" width="900"></p>
 
@@ -98,7 +98,7 @@ cargo test --workspace
 
 Together shows the cameras of a running Discord call on top of a game, a film or any other window. It is a small native Windows 11 program written in Rust.
 
-Press "Show the cameras" once. Together finds the Discord window, finds the people in it (faces first, then the picture around them) and turns each person into a floating card that you can move, resize, reshape and decorate, or put a mask on. From then on it waits for calls by itself and takes the cards away when a call ends.
+Press "Show my camera" or "Find the call" once. Together finds the Discord window, finds the people in it (faces first, then the picture around them) and turns each person into a floating card that you can move, resize, reshape and decorate, or put a mask on. From then on it waits for calls by itself and takes the cards away when a call ends.
 
 **Privacy.** Only the call window is captured, after your action or consent. Frames are never saved or sent. Your own camera is only opened if you turned "Own camera" on, and only while you are on the screen or a call watches you: the picture with the mask goes to the program in which you chose the camera "Together". No microphone, no account, no server, no telemetry, no tampering with Discord.
 
