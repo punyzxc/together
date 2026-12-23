@@ -208,3 +208,12 @@ fn bad_v2_values_and_missing_v2_fields_are_rejected() {
     s.cards[0].decor.frame = Some("Bad Id".into());
     assert!(matches!(s.validate(), Err(SettingsError::Invalid(_))));
 }
+
+#[test]
+fn keeping_the_call_alive_is_on_unless_turned_off() {
+    let mut s = Settings::from_json(&v2_full().to_string()).unwrap();
+    assert!(s.ui.keep_call_alive);
+    s.ui.keep_call_alive = false;
+    let text = serde_json::to_string(&s).unwrap();
+    assert!(!Settings::from_json(&text).unwrap().ui.keep_call_alive);
+}
