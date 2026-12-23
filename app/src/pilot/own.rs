@@ -1,6 +1,6 @@
 //! The own camera (ADR-0009): its card, and the picture other programs get from the camera
-//! "Together". The camera runs exactly while some program watches that camera: whoever turns
-//! the video off in the call turns the light of the camera off as well.
+//! "Together". The camera runs while the user asked for the cards, and while some program
+//! watches that camera: whoever turns the video off in the call turns its light off as well.
 
 use super::*;
 use crate::pace;
@@ -14,7 +14,7 @@ pub const ME: usize = MAX_PEOPLE;
 /// How often to ask whether anybody watches.
 const ASK: Duration = Duration::from_millis(1000);
 /// A camera that failed gets another chance after this.
-const AGAIN: Duration = Duration::from_secs(8);
+const AGAIN: Duration = Duration::from_secs(5);
 /// Pictures in the call that look like the own camera are the own camera.
 const ALIKE: f32 = 0.7;
 /// The next best one must be this much less alike: rather two cards of the user than none of
@@ -29,6 +29,10 @@ pub(super) struct Own {
     next_id: u64,
     retry: Option<Instant>,
     fault: Option<WebcamFault>,
+    /// The user pressed the button and has not put the cards away since.
+    asked: bool,
+    /// Some program watched at the last look.
+    watched: bool,
     /// Slots of the call that show the user: how sure that is.
     twins: BTreeMap<usize, i8>,
 }
@@ -64,6 +68,11 @@ impl Own {
     /// Does this slot of the call show the user, who has a card already?
     pub fn is_twin(&self, slot: usize) -> bool {
         self.card().is_some() && self.twins.get(&slot).is_some_and(|n| *n > 0)
+    }
+
+    pub fn ask(&mut self, on: bool) {
+        self.asked = on;
+        self.retry = None;
     }
 
     /// The user changed something: try at once.
@@ -102,7 +111,12 @@ impl Worker {
         if self.graphics_lost() {
             return self.restart_graphics();
         }
-        if !watched {
+        if watched && !self.own.watched {
+            // The program that starts to watch has just let go of the real camera.
+            self.own.retry = None;
+        }
+        self.own.watched = watched;
+        if !watched && !self.own.asked {
             self.own_close();
             self.own.retry = None;
             return self.own_says(None);

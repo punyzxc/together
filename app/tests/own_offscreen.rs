@@ -90,7 +90,8 @@ fn the_own_camera_is_there_when_somebody_watches() {
         click_through: false,
     };
     let pilot = Pilot::with(prefs.clone(), sink(&seen), world, false).expect("pilot");
-    pilot.send(Cmd::Go(None));
+    // Started by itself: the own camera is not asked for.
+    pilot.send(Cmd::Watch);
     wait("the call", &seen, 12, |s| s.cards == 2);
     std::thread::sleep(Duration::from_millis(1500));
     assert_eq!(opened.load(Ordering::SeqCst), 0, "nobody watches yet");
@@ -185,4 +186,20 @@ fn the_own_camera_is_there_when_somebody_watches() {
         std::thread::sleep(Duration::from_millis(50));
     }
     eprintln!("camera off after {:?}", begun.elapsed());
+
+    // The button: the user is on the screen at once, without a call and without a watcher.
+    pilot.send(Cmd::Go(None));
+    wait("me alone", &seen, 4, |s| s.slots == [ME]);
+    std::thread::sleep(Duration::from_millis(3500));
+    assert_eq!(seen.lock().unwrap().slots, [ME], "nobody has to watch");
+    pilot.send(Cmd::Stop);
+    wait("put away", &seen, 3, |s| s.cards == 0);
+    let begun = Instant::now();
+    while on.load(Ordering::SeqCst) > 0 {
+        assert!(
+            begun.elapsed() < Duration::from_secs(3),
+            "the light stays on"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }

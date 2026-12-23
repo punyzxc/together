@@ -13,6 +13,7 @@ use crate::store;
 use crate::{MainWindow, Mark, Pick, Status, Theme, Worn};
 use slint::{ComponentHandle, Image, ModelRc, SharedString, Timer, TimerMode, VecModel, Weak};
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::time::Duration;
 use together_capture::discovery::{SourceCandidate, SourceKind};
 use together_capture::{webcams, WebcamFault, WebcamInfo};
@@ -20,7 +21,7 @@ use together_core::{Border, RegionRect, Shape};
 use together_overlay::{CardBounds, CardLook};
 use together_system::autostart::{Autostart, RegistryAutostart};
 use together_system::settings::{
-    Language, PerformanceMode, ReduceMotion, Settings, SettingsStore, Shape as SavedShape,
+    Decor, Language, PerformanceMode, ReduceMotion, Settings, SettingsStore, Shape as SavedShape,
     Theme as ThemeMode,
 };
 use together_system::{
@@ -79,6 +80,25 @@ fn with<R>(f: impl FnOnce(&mut App, &MainWindow) -> R) -> Option<R> {
         let ui = app.ui.upgrade()?;
         Some(f(app, &ui))
     })
+}
+
+thread_local! {
+    /// What the pilot said and the window has not heard yet.
+    static NEWS: RefCell<VecDeque<Update>> = const { RefCell::new(VecDeque::new()) };
+}
+
+/// Passes the news on. Some calls into Windows let other events in while the app is busy: the
+/// news wait then instead of getting lost.
+fn hear() {
+    let next = || NEWS.with(|n| n.borrow_mut().pop_front());
+    let heard = with(|app, ui| {
+        while let Some(u) = next() {
+            app.on_update(ui, u);
+        }
+    });
+    if heard.is_none() {
+        Timer::single_shot(Duration::from_millis(30), hear);
+    }
 }
 
 // ---------------------------------------------------------------- Windows facts
@@ -377,14 +397,27 @@ impl App {
         ui.set_own_note(key.map_or("", |k| i18n::text(self.lang, k)).into());
     }
 
+    /// Asking for the cameras takes a moment, so another thread does it.
     fn open_own(&mut self, ui: &MainWindow) {
-        self.cameras = webcams();
+        self.show_cameras(ui);
+        ui.set_page(5);
+        std::thread::spawn(|| {
+            let list = webcams();
+            let _ = slint::invoke_from_event_loop(move || {
+                with(|a, ui| {
+                    a.cameras = list;
+                    a.show_cameras(ui);
+                });
+            });
+        });
+    }
+
+    fn show_cameras(&self, ui: &MainWindow) {
         let names: Vec<SharedString> = self.cameras.iter().map(|c| (&c.name).into()).collect();
         let id = self.settings.privacy.camera_id.as_deref();
         let which = self.cameras.iter().position(|c| Some(c.id.as_str()) == id);
         ui.set_cameras(ModelRc::new(VecModel::from(names)));
         ui.set_camera(which.unwrap_or(0) as i32);
-        ui.set_page(5);
     }
 
     fn switch_own(&mut self, ui: &MainWindow, on: bool) {
@@ -397,6 +430,12 @@ impl App {
             return self.own_note(ui, Some("own-failed"));
         }
         self.settings.privacy.own_camera = on;
+        // The first time the user looks as chosen for everybody.
+        let look = self.settings.cards[0].decor.clone();
+        let mine = &mut self.settings.cards[ME].decor;
+        if on && *mine == Decor::default() {
+            *mine = look;
+        }
         self.own_note(ui, None);
         self.changed(ui);
         self.show_choices(ui);
@@ -428,6 +467,7 @@ impl App {
             Update::Cards(slots) => {
                 // "Participant 2" is the second card, whatever its slot; a new set starts over.
                 self.cards = slots;
+                ui.set_only_me(self.cards == [ME]);
                 ui.set_chosen(-1);
                 self.show_people(ui);
                 self.show_choices(ui);
@@ -715,7 +755,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
         },
         Box::new(move |u| {
             let _ = wake.upgrade_in_event_loop(move |_| {
-                with(|app, ui| app.on_update(ui, u));
+                NEWS.with(|n| n.borrow_mut().push_back(u));
+                hear();
             });
         }),
     )
@@ -784,7 +825,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let quiet = has_tray && app.settings.autostart && just_logged_in();
     let auto = app.settings.privacy.auto_show;
     if auto {
-        app.go(&ui, None);
+        app.push(&ui);
+        app.pilot.send(Cmd::Watch);
     }
     APP.with(|a| *a.borrow_mut() = Some(app));
     connect(&ui);
@@ -943,6 +985,14 @@ fn connect(ui: &MainWindow) {
     });
     ui.on_own_switched(|on| {
         with(|a, ui| a.switch_own(ui, on));
+    });
+    ui.on_own_now(|| {
+        with(|a, ui| {
+            a.switch_own(ui, true);
+            if a.settings.privacy.own_camera {
+                a.go(ui, None);
+            }
+        });
     });
     ui.on_pick_camera(|i| {
         with(|a, ui| {

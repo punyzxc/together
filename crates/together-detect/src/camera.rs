@@ -19,6 +19,8 @@ const GAP: usize = 3;
 /// Width of a face in its camera picture. Smaller: somebody inside a shared
 /// screen; larger: not a whole face.
 const FACE: std::ops::RangeInclusive<f32> = 0.06..=0.9;
+/// From this width on somebody sits in front of the camera, wherever that is in the picture.
+const NEAR: f32 = 0.1;
 /// Shape of camera tiles.
 const WIDE: f32 = 16.0 / 9.0;
 /// Smallest share of the window for a tile that shows a call without a camera.
@@ -60,8 +62,21 @@ fn centre_inside(face: &FaceBox, e: &Edges) -> bool {
     (e.l as f32..e.r as f32).contains(&x) && (e.t as f32..e.b as f32).contains(&y)
 }
 
-fn fits(face: &FaceBox, e: &Edges) -> bool {
-    centre_inside(face, e) && FACE.contains(&(face.width / (e.r - e.l).max(1) as f32))
+/// Is this the picture of the camera of the person with this face? `all` are the faces of the
+/// whole window.
+fn fits(face: &FaceBox, e: &Edges, all: &[FaceBox]) -> bool {
+    let width = (e.r - e.l).max(1) as f32;
+    let share = face.width / width;
+    if !centre_inside(face, e) || !FACE.contains(&share) {
+        return false;
+    }
+    if share >= NEAR {
+        return true;
+    }
+    // Far away: on the sofa in the middle, and not one of the small pictures of a page that
+    // somebody shows on a shared screen.
+    let middle = (face.x + face.width / 2.0 - e.l as f32) / width;
+    (middle - 0.5).abs() <= 0.2 && all.iter().filter(|f| centre_inside(f, e)).count() == 1
 }
 
 fn edges(r: RegionRect, w: usize, h: usize) -> Edges {
@@ -341,7 +356,7 @@ impl CameraFinder {
             let tile = tiles.iter().zip(&boxes);
             let tile = tile.filter(|(t, e)| !t.camera_off && centre_inside(face, e));
             if let Some((_, e)) = tile.min_by_key(|(_, e)| (e.r - e.l) * (e.b - e.t)) {
-                if fits(face, e) && !is_shared(&f, e) {
+                if fits(face, e, &faces) && !is_shared(&f, e) {
                     found.push(*e);
                 }
                 continue;
@@ -351,14 +366,14 @@ impl CameraFinder {
                 .filter_map(|p| p.camera(face, &before, &boxes))
                 .min_by_key(|e| (e.r - e.l) * (e.b - e.t));
             match dark {
-                Some(e) if fits(face, &e) && !is_shared(&f, &e) => found.push(e),
+                Some(e) if fits(face, &e, &faces) && !is_shared(&f, &e) => found.push(e),
                 Some(_) => {}
                 None => open.push(*face),
             }
         }
         for r in self.pictures.around_faces(f, &open) {
             let e = edges(r, w, h);
-            if open.iter().any(|face| fits(face, &e)) && !is_shared(&f, &e) {
+            if open.iter().any(|face| fits(face, &e, &faces)) && !is_shared(&f, &e) {
                 found.push(e);
             }
         }

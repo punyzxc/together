@@ -122,8 +122,11 @@ pub struct Prefs {
 }
 
 pub enum Cmd {
-    /// Start: find the call by itself, or use the window the user picked.
+    /// The user wants the cameras now: the own one, and those of the call that is found, or
+    /// that is in the window the user picked.
     Go(Option<isize>),
+    /// Start by itself and wait for a call. The own camera stays off until somebody watches it.
+    Watch,
     /// Cards away, capture off.
     Stop,
     Prefs(Box<Prefs>),
@@ -536,29 +539,38 @@ impl Worker {
         self.hang_up();
     }
 
+    fn go(&mut self, target: Option<isize>) {
+        self.picked = target;
+        self.on = true;
+        self.started = Instant::now();
+        self.tried.clear();
+        if self.watch && self.watcher.is_none() {
+            self.start_watcher();
+        }
+        let keep = match (&self.call, target) {
+            (Some(c), Some(t)) => c.hwnd == t,
+            (Some(_), None) => !self.people.is_empty(),
+            _ => false,
+        };
+        if !keep {
+            self.hang_up();
+            self.set_state(State::Looking);
+        }
+        self.look_in(Duration::ZERO);
+    }
+
     fn command(&mut self, cmd: Cmd) {
         match cmd {
             Cmd::Go(target) => {
-                self.picked = target;
-                self.on = true;
-                self.started = Instant::now();
-                self.tried.clear();
-                if self.watch && self.watcher.is_none() {
-                    self.start_watcher();
-                }
-                let keep = match (&self.call, target) {
-                    (Some(c), Some(t)) => c.hwnd == t,
-                    (Some(_), None) => !self.people.is_empty(),
-                    _ => false,
-                };
-                if !keep {
-                    self.hang_up();
-                    self.set_state(State::Looking);
-                }
-                self.look_in(Duration::ZERO);
+                self.own.ask(true);
+                self.own_at = self.prefs.own.as_ref().map(|_| Instant::now());
+                self.go(target);
             }
+            Cmd::Watch => self.go(None),
             Cmd::Stop => {
                 self.on = false;
+                self.own.ask(false);
+                self.own_at = self.prefs.own.as_ref().map(|_| Instant::now());
                 self.picked = None;
                 self.hang_up();
                 self.own_card();

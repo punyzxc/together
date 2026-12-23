@@ -78,6 +78,11 @@ impl Window {
         });
     }
 
+    fn faces(&self) -> usize {
+        let mut f = together_detect::FaceFinder::new();
+        f.find(&self.0, W as u32, H as u32, W * 4).len()
+    }
+
     fn look(&self, finder: &mut CameraFinder, known: &[RegionRect]) -> Cameras {
         let view = FrameRef {
             width: W as u32,
@@ -240,4 +245,26 @@ fn a_photo_is_not_alive_and_a_camera_is() {
     let c = w.look(&mut finder, &known);
     assert_eq!(alive(&c), [true]);
     assert!(!c.people[0].face);
+}
+
+#[test]
+fn a_face_on_a_small_picture_of_a_shared_page_is_nobody() {
+    const LARGE: Rect = (290, 60, 960, 540);
+    let (l, t, w0, h0) = LARGE;
+    // A video page: the film on the left, small pictures of other films on the right.
+    let mut w = Window::new();
+    w.tile(LARGE, room);
+    w.face(l + w0 * 76 / 100, t + h0 / 8, w0 * 14 / 100, 1.0);
+    assert_eq!(w.faces(), 1, "the network sees it");
+    assert_eq!(places(&w.look(&mut CameraFinder::new(), &[])), [[0; 4]; 0]);
+    // Somebody just as small, on the sofa in the middle of the picture.
+    let mut w = Window::new();
+    w.tile(LARGE, room);
+    w.face(l + w0 * 43 / 100, t + h0 / 3, w0 * 14 / 100, 1.0);
+    is_at("sofa", &w.look(&mut CameraFinder::new(), &[]), &[LARGE]);
+    // Somebody near who leans out of the middle.
+    let mut w = Window::new();
+    w.tile(LARGE, room);
+    w.face(l + w0 * 70 / 100, t + h0 / 4, w0 * 26 / 100, 1.0);
+    is_at("leaning", &w.look(&mut CameraFinder::new(), &[]), &[LARGE]);
 }

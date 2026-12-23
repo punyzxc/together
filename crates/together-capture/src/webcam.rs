@@ -132,6 +132,8 @@ fn devices() -> windows::core::Result<Vec<(WebcamInfo, IMFActivate)>> {
             }
         }
         CoTaskMemFree(Some(list.cast()));
+        // Programs add cameras too; the one people mean is at a port of the computer.
+        out.sort_by_key(|(c, _)| !c.id.to_ascii_lowercase().contains("usb#"));
         Ok(out)
     }
 }
