@@ -37,14 +37,38 @@ const SMALLEST: f32 = 0.10;
 const LARGEST: f32 = 0.50;
 /// Settings are written once the user stops changing them.
 const SAVE_AFTER: Duration = Duration::from_millis(800);
-const REST_FRAME: Duration = Duration::from_millis(90);
+const REST_FRAME: Duration = Duration::from_millis(75);
 
 macro_rules! rest_frames {
     ($($n:literal)*) => { [$(include_bytes!(concat!("../../design/v3/rest/", $n, ".jpg")).as_slice()),*] };
 }
-/// The two mascots swaying: shown only while there are no cameras.
-static REST: [&[u8]; 14] =
-    rest_frames!("00" "01" "02" "03" "04" "05" "06" "07" "08" "09" "10" "11" "12" "13");
+/// The two mascots, shown only while there are no cameras. 0 to 10: they lean their heads to
+/// each other; 11, 12: she closes her eyes (at 0); 13, 14: he does (at 10).
+static REST: [&[u8]; 15] = rest_frames!(
+    "00" "01" "02" "03" "04" "05" "06" "07" "08" "09" "10" "11" "12" "13" "14"
+);
+/// How long they rest at either end, in frames, and when the blink begins.
+const REST_PAUSE: usize = 30;
+const REST_BLINK: usize = 12;
+/// Length of the whole movement in frames.
+const REST_CYCLE: usize = 2 * (REST_PAUSE + LEAN);
+const LEAN: usize = 10;
+
+/// The picture at a frame of the movement: rest and blink, lean, rest and blink, lean back.
+fn rest_at(frame: usize) -> usize {
+    let half = REST_PAUSE + LEAN;
+    let (back, at) = (frame / half % 2 == 1, frame % half);
+    let end = if back { LEAN } else { 0 };
+    let lids = if back { 13 } else { 11 };
+    match at {
+        REST_BLINK => lids,
+        a if a == REST_BLINK + 1 || a == REST_BLINK + 2 => lids + 1,
+        a if a == REST_BLINK + 3 => lids,
+        a if a < REST_PAUSE => end,
+        a if back => LEAN - (a - REST_PAUSE),
+        a => a - REST_PAUSE,
+    }
+}
 
 struct App {
     ui: Weak<MainWindow>,
@@ -371,20 +395,19 @@ impl App {
             let scale = ui.get_scale();
             self.rest = (0..REST.len()).map(|n| rest_picture(n, scale)).collect();
         }
-        ui.set_resting(self.rest[0].clone());
+        ui.set_resting(self.rest[rest_at(self.rest_at)].clone());
         self.rest_timer.start(TimerMode::Repeated, REST_FRAME, || {
             with(|app, ui| {
-                let n = app.rest.len();
-                if n < 2 || ui.get_page() != 0 || ui.window().is_minimized() {
+                if app.rest.is_empty() || ui.get_page() != 0 || ui.window().is_minimized() {
                     return;
                 }
-                app.rest_at = (app.rest_at + 1) % (2 * n - 2);
-                let i = if app.rest_at < n {
-                    app.rest_at
-                } else {
-                    2 * n - 2 - app.rest_at
-                };
-                ui.set_resting(app.rest[i].clone());
+                let before = rest_at(app.rest_at);
+                app.rest_at = (app.rest_at + 1) % REST_CYCLE;
+                let now = rest_at(app.rest_at);
+                // Nothing is painted while they stand still.
+                if now != before {
+                    ui.set_resting(app.rest[now].clone());
+                }
             });
         });
     }
@@ -1009,4 +1032,27 @@ fn connect(ui: &MainWindow) {
             ui.set_page(0);
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_mascots_move_without_a_jump() {
+        let all: Vec<usize> = (0..REST_CYCLE).map(rest_at).collect();
+        let place = |i: usize| match i {
+            11 | 12 => 0,
+            13 | 14 => LEAN,
+            i => i,
+        };
+        for (i, &a) in all.iter().enumerate() {
+            let b = all[(i + 1) % all.len()];
+            assert!(place(a).abs_diff(place(b)) <= 1, "{a} then {b}");
+        }
+        assert!((0..REST.len()).all(|i| all.contains(&i)));
+        // Most of the time they stand still.
+        let changes = all.windows(2).filter(|w| w[0] != w[1]).count();
+        assert!(changes * 2 < all.len());
+    }
 }
