@@ -4353,6 +4353,9 @@ dependencies = [
 [[package]]
 name = "together-detect"
 version = "0.1.0"
+dependencies = [
+ "together-core",
+]
 
 [[package]]
 name = "together-overlay"
