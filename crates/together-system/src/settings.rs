@@ -93,8 +93,8 @@ pub struct Ui {
     /// All cards share one look.
     pub same_look: bool,
     pub reduce_motion: ReduceMotion,
-    /// Move a covered call window to the edge of the screen so that it keeps drawing.
-    /// Off by default, as the window then lies on top of others; written only when it is on.
+    /// Restart Discord right after its start so that it keeps drawing behind other windows.
+    /// Only `true` after the user agreed; written only then.
     #[serde(default, skip_serializing_if = "is_off")]
     pub keep_call_alive: bool,
 }

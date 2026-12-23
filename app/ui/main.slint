@@ -83,7 +83,7 @@ export component MainWindow inherits Window {
     background: Theme.bg;
     default-font-family: Theme.font;
 
-    in-out property <int> page: 0;           // 0 main, 1 settings, 2 marking, 3 call window
+    in-out property <int> page: 0;           // 0 main, 1 settings, 2 marking, 3 call window, 4 restart Discord
     in property <Status> status: Status.idle;
     in property <[string]> people;           // "everyone" and one name per card
     in property <int> cards;                 // on the screen now
@@ -114,9 +114,12 @@ export component MainWindow inherits Window {
     in property <float> still-aspect;
     in property <[Mark]> marks;
     in property <bool> by-hand;
+    in property <bool> sleepy;               // Discord will stop drawing under other windows
 
     callback main-action();
     callback cancel();
+    callback wake-now();
+    callback wake-later();
     callback pick-shape(int);
     callback pick-frame(int);
     callback pick-mask(int);
@@ -170,6 +173,7 @@ export component MainWindow inherits Window {
             Rectangle { vertical-stretch: 1; }
             if root.status == Status.no-cameras: PlainButton { text: Tr.mark; clicked => { root.open-marking(); } }
             if root.status == Status.no-call: PlainButton { text: Tr.source; clicked => { root.open-windows(); } }
+            if root.status == Status.frozen && root.sleepy: MainButton { text: Tr.wake-now; clicked => { root.page = 4; } }
             if root.status == Status.idle: MainButton { text: Tr.show; clicked => { root.main-action(); } }
             if root.status != Status.idle: PlainButton { text: Tr.cancel; clicked => { root.cancel(); } }
         }
@@ -190,6 +194,14 @@ export component MainWindow inherits Window {
                 padding: 10px; spacing: 2px;
                 Words { text: root.headline; font-size: 13px; font-weight: Theme.w-strong; color: Theme.on-warning; }
                 Words { text: root.hint; font-size: Theme.t-small; color: Theme.on-warning; }
+            }
+        }
+        if root.sleepy: Rectangle {
+            background: Theme.tile; border-radius: Theme.r-tile;
+            HorizontalLayout {
+                padding: 10px; spacing: 10px;
+                VerticalLayout { horizontal-stretch: 1; alignment: center; Hint { text: Tr.wake-notice; } }
+                VerticalLayout { alignment: center; PlainButton { text: Tr.wake-fix; clicked => { root.page = 4; } } }
             }
         }
         Row {
@@ -217,7 +229,7 @@ export component MainWindow inherits Window {
             Hint { text: Tr.size; vertical-alignment: center; }
             Slider { horizontal-stretch: 1; label: Tr.size; value: root.size; moved(v) => { root.size-moved(v); } }
         }
-        if root.status == Status.live: Row {
+        if root.status == Status.live && !root.sleepy: Row {
             title: Tr.place;
             for s[i] in [Tr.place-corners, Tr.place-right, Tr.place-left, Tr.place-top]: PlaceTile { label: s; kind: i; clicked => { root.pick-place(i); } }
         }
@@ -285,6 +297,20 @@ export component MainWindow inherits Window {
                 if root.by-hand: PlainButton { height: 46px; text: Tr.mark-auto; clicked => { root.marking-auto(); } }
                 MainButton { width: 180px; text: Tr.done; enabled: root.marks.length > 0; clicked => { root.marking-done(); } }
             }
+        }
+    }
+
+    // ------------------------------------------------------------ restart Discord
+    if root.page == 4: VerticalLayout {
+        Header { title: "Discord"; back => { root.page = 0; } }
+        VerticalLayout {
+            vertical-stretch: 1; padding: Theme.gutter; padding-top: 14px; spacing: 10px;
+            Words { text: Tr.wake-title; font-size: Theme.t-title; font-weight: Theme.w-title; }
+            Words { text: Tr.wake-text; color: Theme.text-soft; }
+            Words { text: Tr.wake-call; color: Theme.text-soft; }
+            Rectangle { vertical-stretch: 1; }
+            MainButton { text: Tr.wake-now; clicked => { root.wake-now(); } }
+            PlainButton { text: Tr.wake-later; clicked => { root.wake-later(); } }
         }
     }
 

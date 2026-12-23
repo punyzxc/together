@@ -3,6 +3,7 @@
 //! All of this lives on the UI thread in one [`App`]. Nothing here waits for the capture or the
 //! cards: commands go to the pilot's thread and its updates come back through the event loop.
 
+use crate::awake;
 use crate::decor::{self, Wardrobe, FRAMES, MASKS};
 use crate::i18n::{self, Lang};
 use crate::pilot::{Cmd, Outfit, Pilot, Prefs, State, Update};
@@ -91,6 +92,8 @@ struct App {
     lang: Lang,
     windows: Vec<SourceCandidate>,
     marks: Vec<RegionRect>,
+    /// "Not now" was the answer to restarting Discord.
+    later: bool,
     save_timer: Timer,
     rest_timer: Timer,
     rest: Vec<Image>,
@@ -468,6 +471,7 @@ impl App {
                 }
                 self.save_soon();
             }
+            Update::Sleepy(s) => ui.set_sleepy(s && !self.later),
             Update::Activated => self.open(ui),
             Update::Still(still) => {
                 let picture = still.map(|i| {
@@ -773,6 +777,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         lang: Lang::Ru,
         windows: Vec::new(),
         marks,
+        later: false,
         save_timer: Timer::default(),
         rest_timer: Timer::default(),
         rest: Vec::new(),
@@ -835,7 +840,34 @@ fn connect(ui: &MainWindow) {
         });
     });
     ui.on_main_action(|| {
-        with(|a, ui| a.go(ui, None));
+        with(|a, ui| {
+            // Asked once, before the first film stops the cards.
+            if !a.later && awake::sleeper().is_some() {
+                ui.set_page(4);
+            } else {
+                a.go(ui, None);
+            }
+        });
+    });
+    ui.on_wake_now(|| {
+        with(|a, ui| {
+            ui.set_page(0);
+            ui.set_sleepy(false);
+            a.settings.ui.keep_call_alive = true;
+            a.changed(ui);
+            a.show_choices(ui);
+            a.pilot.send(Cmd::Wake);
+        });
+    });
+    ui.on_wake_later(|| {
+        with(|a, ui| {
+            a.later = true;
+            ui.set_page(0);
+            ui.set_sleepy(false);
+            if a.state == State::Off {
+                a.go(ui, None);
+            }
+        });
     });
     ui.on_cancel(|| {
         with(|a, _| a.pilot.send(Cmd::Stop));
@@ -919,6 +951,12 @@ fn connect(ui: &MainWindow) {
     });
     ui.on_set_alive_mode(|v| {
         with(|a, ui| {
+            if v && awake::sleeper().is_some() {
+                // It takes a restart: that is explained first.
+                a.show_choices(ui);
+                ui.set_page(4);
+                return;
+            }
             a.settings.ui.keep_call_alive = v;
             a.changed(ui);
             a.show_choices(ui);

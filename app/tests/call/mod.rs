@@ -276,6 +276,7 @@ pub struct Seen {
     pub cards: usize,
     pub spots: [Option<CardBounds>; 6],
     pub still: Option<(u32, u32)>,
+    pub sleepy: bool,
 }
 
 pub fn wait(what: &str, seen: &Mutex<Seen>, limit: u64, f: impl Fn(&Seen) -> bool) {
@@ -307,6 +308,7 @@ pub fn sink(seen: &Arc<Mutex<Seen>>) -> Sink {
             Update::State(v) => s.state = v,
             Update::Cards(slots) => s.cards = slots.len(),
             Update::Moved { slot, bounds } => s.spots[slot] = Some(bounds),
+            Update::Sleepy(v) => s.sleepy = v,
             Update::Still(i) => s.still = i.map(|i| (i.width, i.height)),
             _ => {}
         }

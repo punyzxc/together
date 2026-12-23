@@ -125,11 +125,6 @@ impl People {
         self.shown().next().is_none()
     }
 
-    /// Has nobody been seen, not even once?
-    pub fn nobody(&self) -> bool {
-        self.list.is_empty()
-    }
-
     /// Is somebody with a card not seen now?
     pub fn missing(&self) -> bool {
         self.list.iter().any(|p| p.missed > 0)

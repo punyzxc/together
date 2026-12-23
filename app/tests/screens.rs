@@ -106,6 +106,11 @@ fn every_state_renders_in_both_languages_and_themes() {
             fit(&ui, lang, 1.0);
             ui.set_status(Status::Frozen);
             shot(&ui, &format!("{l}-{t}-live-frozen"), 1.0);
+            ui.set_status(Status::Live);
+            ui.set_sleepy(true);
+            shot(&ui, &format!("{l}-{t}-live-sleepy"), 1.0);
+            ui.set_page(4);
+            shot(&ui, &format!("{l}-{t}-wake"), 1.0);
             ui.set_page(1);
             shot(&ui, &format!("{l}-{t}-settings"), 1.0);
             ui.set_page(3);

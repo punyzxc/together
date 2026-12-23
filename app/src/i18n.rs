@@ -52,6 +52,13 @@ strings! {
     set_minimized_hint, "minimized-hint", "Разверните его: свёрнутое окно не отдаёт видео.", "Restore it: a minimized window gives no video.";
     set_frozen, "frozen", "Видео остановилось", "The video stopped";
     set_frozen_hint, "frozen-hint", "Discord закрыт другими окнами и не показывает видео. Оставьте на виду хотя бы его край.", "Discord is behind other windows and shows no video. Keep at least an edge of it visible.";
+    set_wake_title, "wake-title", "Перезапустим Discord один раз", "Restart Discord once";
+    set_wake_text, "wake-text", "Когда фильм или игра закрывают Discord, он перестаёт показывать видео, и карточки замирают. Together запустит его так, чтобы этого не было.", "When a film or a game covers Discord, it stops its video and the cards freeze. Together will start it so that this does not happen.";
+    set_wake_call, "wake-call", "Если вы сейчас в звонке, он прервётся: в него нужно будет вернуться. Дальше Together делает это сам, сразу после запуска Discord.", "If you are in a call, it ends and you will have to join it again. From then on Together does this by itself, right after Discord starts.";
+    set_wake_now, "wake-now", "Перезапустить Discord", "Restart Discord";
+    set_wake_later, "wake-later", "Не сейчас", "Not now";
+    set_wake_notice, "wake-notice", "Под фильмом на весь экран видео замрёт.", "Under a full screen film the video will freeze.";
+    set_wake_fix, "wake-fix", "Исправить", "Fix";
     set_failed, "failed", "Не получилось вывести картинку", "The picture could not be shown";
     set_failed_hint, "failed-hint", "Пробую ещё раз. Если не пройдёт, обновите драйвер видеокарты.", "Trying again. If it keeps failing, update the graphics driver.";
     set_live, "live", "Камеры на экране", "Cameras are on screen";
@@ -93,7 +100,7 @@ strings! {
     set_auto_hint, "auto-hint", "Как только начнётся звонок.", "As soon as a call starts.";
     set_autostart, "autostart", "Запускать вместе с Windows", "Start with Windows";
     set_alive, "alive", "Не давать Discord заснуть", "Keep Discord awake";
-    set_alive_hint, "alive-hint", "Закрытый другими окнами, он перестаёт показывать видео. Together уберёт его в угол экрана поверх окон. Может мешать сворачивать окна.", "Covered by other windows, it stops its video. Together puts it into a corner on top of the windows. This may get in the way of minimizing windows.";
+    set_alive_hint, "alive-hint", "Together запускает его так, чтобы видео не останавливалось под фильмом или игрой.", "Together starts it so that its video goes on under a film or a game.";
     set_subtitles, "subtitles", "Не закрывать субтитры", "Keep subtitles clear";
     set_subtitles_hint, "subtitles-hint", "Карточки не заходят в низ экрана.", "Cards stay out of the bottom of the screen.";
     set_private, "private", "Скрыть на демонстрации экрана", "Hide from screen sharing";

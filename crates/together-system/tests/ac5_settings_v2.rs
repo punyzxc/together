@@ -210,7 +210,7 @@ fn bad_v2_values_and_missing_v2_fields_are_rejected() {
 }
 
 #[test]
-fn the_call_window_is_only_moved_if_the_user_wants_it() {
+fn discord_is_only_restarted_if_the_user_agreed() {
     let mut s = Settings::from_json(&v2_full().to_string()).unwrap();
     assert!(!s.ui.keep_call_alive);
     s.ui.keep_call_alive = true;
