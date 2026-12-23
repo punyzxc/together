@@ -24,12 +24,18 @@ pub const H: usize = 720;
 pub static FRAME_MS: AtomicU32 = AtomicU32::new(66);
 /// What the call window shows: camera tiles as x, y, width, height.
 pub static SCENE: AtomicU32 = AtomicU32::new(0);
-const SCENES: [&[[usize; 4]]; 4] = [
+const SCENES: [&[[usize; 4]]; 5] = [
     &[],
     &[[40, 170, 580, 326], [660, 170, 580, 326]],
     &[[320, 24, 560, 315], [320, 363, 560, 315]],
     &[[200, 110, 880, 495]],
+    // One person fills the window.
+    &[[0, 0, W, H]],
 ];
+/// The scene with one person, who has a painted face (see the fixtures of together-detect).
+pub const WHOLE: u32 = 4;
+const PAINTING: &[u8] =
+    include_bytes!("../../../crates/together-detect/tests/fixtures/painting_160x180.bgr");
 
 pub fn virtual_right() -> i32 {
     // SAFETY: GetSystemMetrics has no preconditions.
@@ -110,7 +116,7 @@ impl Painter {
                     // Rounded corners, as call applications draw them.
                     let cx = x.clamp(12, tw - 13) as f32 - x as f32;
                     let cy = y.clamp(12, th - 13) as f32 - y as f32;
-                    if cx.hypot(cy) > 12.0 {
+                    if cx.hypot(cy) > 12.0 && scene != WHOLE {
                         continue;
                     }
                     let (u, v) = (x as f32 / tw as f32, y as f32 / th as f32);
@@ -126,6 +132,13 @@ impl Painter {
                         ty + y,
                         [c, c / 2 + 60, 200 - c / (2 + i as u8)],
                     );
+                }
+            }
+        }
+        if scene == WHOLE {
+            for (y, row) in (200..).zip(PAINTING.as_chunks::<{ 160 * 3 }>().0) {
+                for (x, p) in (480 + phase * 4..).zip(row.as_chunks::<3>().0) {
+                    set(&mut pixels, x, y, [p[0], p[1], p[2]]);
                 }
             }
         }

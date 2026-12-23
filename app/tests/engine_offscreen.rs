@@ -116,6 +116,18 @@ fn the_pilot_follows_a_call_without_help() {
         s.cards == 0 && s.state == State::NoCameras
     });
 
+    // One person is opened to fill the whole window: no corners, no background.
+    SCENE.store(WHOLE, Ordering::SeqCst);
+    wait("one person fills the window", &seen, 9, |s| {
+        s.cards == 1 && s.state == State::Live
+    });
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(seen.lock().unwrap().cards, 1, "the large picture stays");
+    SCENE.store(0, Ordering::SeqCst);
+    wait("cameras off again", &seen, 9, |s| {
+        s.cards == 0 && s.state == State::NoCameras
+    });
+
     // Marked by hand: shown at once. Back to automatic: gone again.
     let hand = RegionRect::new(0.1, 0.1, 0.3, 0.3).unwrap();
     pilot.send(Cmd::Regions(Some(vec![hand])));

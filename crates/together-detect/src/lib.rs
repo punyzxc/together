@@ -7,7 +7,8 @@
 //!
 //! [`find_tiles`] finds camera tiles in a single frame; [`Detector`] is the
 //! older motion based proposal. [`FaceFinder`] and [`FaceTracker`] locate and
-//! smooth faces inside a tile.
+//! smooth faces inside a tile. [`PictureFinder`] finds one person filling the
+//! call area, [`tile_at`] tells whether a known tile is still there.
 
 // `unsafe` is denied everywhere except the vendored SIMD kernels in `yunet`.
 #![deny(unsafe_code)]
@@ -15,6 +16,7 @@
 mod candidates;
 mod face;
 mod geom;
+mod picture;
 mod prep;
 mod scoring;
 mod tiles;
@@ -24,7 +26,8 @@ mod tiles;
 mod yunet;
 
 pub use face::{Face, FaceBox, FaceFinder, FaceTracker, Point};
-pub use tiles::{find_tiles, Tile};
+pub use picture::PictureFinder;
+pub use tiles::{find_tiles, tile_at, Tile};
 pub use together_core::RegionRect;
 
 use std::collections::VecDeque;

@@ -318,16 +318,98 @@ fn judge(s: &Scratch, w: usize, id: u32, bx: Bx) -> Option<Found> {
     })
 }
 
-/// Tiles seen against one background colour, containers and contents resolved.
-fn tiles_on(f: &FrameRef<'_>, colour: [u8; 3], s: &mut Scratch) -> Vec<Found> {
+/// Tiles seen against one background colour.
+/// `strict` tells a dark camera from a black page: any other colour counts.
+fn tiles_on(f: &FrameRef<'_>, colour: [u8; 3], strict: bool, s: &mut Scratch) -> Vec<Found> {
+    let gain = if strict { BG_TOL + 1 } else { 1 };
     let (w, h) = (f.width as usize, f.height as usize);
     s.dist.clear();
     for y in 0..h {
         let row = &f.bgra[y * f.stride..y * f.stride + w * 4];
         let (pixels, _) = row.as_chunks::<4>();
-        s.dist
-            .extend(pixels.iter().map(|&[b, g, r, _]| diff([b, g, r], colour)));
+        s.dist.extend(
+            pixels
+                .iter()
+                .map(|&[b, g, r, _]| diff([b, g, r], colour).saturating_mul(gain)),
+        );
     }
+    tiles_in(s, w, h)
+}
+
+/// Neighbouring pixels of a colour gradient differ by no more than this.
+const SMOOTH: u8 = 2;
+
+/// Tiles in front of a background whose colour changes slowly (colour themes).
+fn tiles_on_gradient(f: &FrameRef<'_>, s: &mut Scratch) -> Vec<Found> {
+    let (w, h) = (f.width as usize, f.height as usize);
+    // Smooth runs of pixels, joined with the runs above them.
+    s.runs.clear();
+    s.parent.clear();
+    s.label.clear();
+    s.label.resize(w * h, 0);
+    for y in 0..h {
+        let mut start = 0;
+        for x in 1..=w {
+            if x < w && diff(pixel(f, x, y), pixel(f, x - 1, y)) <= SMOOTH {
+                continue;
+            }
+            let id = s.runs.len();
+            s.runs.push((y as u32, start as u32, x as u32));
+            s.parent.push(id as u32);
+            s.label[y * w + start..y * w + x].fill(id as u32);
+            let mut last = u32::MAX;
+            for i in start..x {
+                if y > 0 && s.label[(y - 1) * w + i] != last {
+                    let up = s.label[(y - 1) * w + i];
+                    if diff(pixel(f, i, y), pixel(f, i, y - 1)) <= SMOOTH {
+                        last = up;
+                        let (a, b) = (root(&mut s.parent, up as usize), root(&mut s.parent, id));
+                        s.parent[a.max(b)] = a.min(b) as u32;
+                    }
+                }
+            }
+            start = x;
+        }
+    }
+    let mut size = vec![0usize; s.runs.len()];
+    for i in 0..s.runs.len() {
+        size[root(&mut s.parent, i)] += (s.runs[i].2 - s.runs[i].1) as usize;
+    }
+    let mut large: Vec<usize> = (0..size.len()).filter(|&i| size[i] * 20 >= w * h).collect();
+    large.sort_by_key(|&i| std::cmp::Reverse(size[i]));
+    large.truncate(BG_TRIES);
+    let home: Vec<u32> = (0..s.runs.len())
+        .map(|i| root(&mut s.parent, i) as u32)
+        .collect();
+    let back: Vec<u32> = s.label.iter().map(|&run| home[run as usize]).collect();
+    let mut best = Vec::new();
+    for ground in large {
+        s.dist.clear();
+        for y in 0..h {
+            // The background next to a pixel stands for the colour behind it.
+            let first = (0..w).find(|&x| back[y * w + x] == ground as u32);
+            let mut behind = first.map(|x| pixel(f, x, y));
+            for x in 0..w {
+                let p = pixel(f, x, y);
+                if back[y * w + x] == ground as u32 {
+                    behind = Some(p);
+                    s.dist.push(0);
+                } else {
+                    let d = behind.map_or(u8::MAX, |b| diff(p, b));
+                    s.dist.push(d.max(BG_TOL + 1));
+                }
+            }
+        }
+        let found = tiles_in(s, w, h);
+        if better(&found, &best) {
+            best = found;
+        }
+    }
+    best
+}
+
+/// Tiles in the distances of `s`, containers and contents resolved.
+fn tiles_in(s: &mut Scratch, w: usize, h: usize) -> Vec<Found> {
     let (min_w, min_h) = ((w * 7 / 100).max(56), (w * 7 / 200).max(30));
     let mut found: Vec<Found> = components(s, w, h)
         .into_iter()
@@ -378,25 +460,113 @@ fn camera_off(f: &FrameRef<'_>, bx: Bx) -> bool {
         r: bx.r - inset,
         b: bx.b - inset,
     };
-    let Some(&(colour, _)) = frequent_colours(f, inner, 2, 1).first() else {
-        return false;
-    };
     // Ignore the central avatar disc and the name label at the bottom left.
     let (cx, cy) = ((bx.l + bx.r) as f32 / 2.0, (bx.t + bx.b) as f32 / 2.0);
     let radius = bx.h() as f32 * 0.34;
     let (label_x, label_y) = (bx.l + bx.w() * 2 / 5, bx.b - bx.h() / 5);
-    let (mut flat, mut total) = (0u32, 0u32);
+    let (mut flat, mut grain, mut total) = (0u32, 0u32, 0u32);
     for y in (inner.t..inner.b).step_by(2) {
+        // Call applications shade the tile from top to bottom, so every row is
+        // compared with its own right end, where there is no avatar or name.
+        let mut end: Vec<[u8; 3]> = (bx.l + bx.w() * 3 / 4..inner.r)
+            .map(|x| pixel(f, x, y))
+            .collect();
+        let mid = end.len() / 2;
+        let colour = *end.select_nth_unstable(mid).1;
         for x in (inner.l..inner.r).step_by(2) {
             let (dx, dy) = (x as f32 - cx, y as f32 - cy);
             if dx * dx + dy * dy <= radius * radius || (x < label_x && y >= label_y) {
                 continue;
             }
             total += 1;
-            flat += u32::from(diff(pixel(f, x, y), colour) <= FLAT_TOL);
+            let d = diff(pixel(f, x, y), colour);
+            flat += u32::from(d <= FLAT_TOL);
+            grain += u32::from((1..=FLAT_TOL).contains(&d));
         }
     }
-    total > 0 && flat as f32 >= 0.94 * total as f32
+    // Drawn areas are clean; noise means a camera, if only in a dark room.
+    total > 0 && flat as f32 >= 0.94 * total as f32 && grain * 5 < total
+}
+
+/// Is this a camera in a dark room on a black page? Its edges are invisible, but
+/// a camera is never as clean as the page: noise lifts many pixels a little.
+fn dark_picture(f: &FrameRef<'_>, bx: Bx) -> bool {
+    let (w, h) = (f.width as usize, f.height as usize);
+    if bx.l < 3 || bx.t < 3 || bx.r + 3 > w || bx.b + 3 > h {
+        return false;
+    }
+    let ground = pixel(f, bx.l - 3, bx.t - 3);
+    let (mut dark, mut grain, mut n) = (0, 0, 0);
+    for y in (bx.t..bx.b).step_by(2) {
+        for x in (bx.l..bx.r).step_by(2) {
+            let d = diff(pixel(f, x, y), ground);
+            dark += usize::from(d <= 24);
+            grain += usize::from((1..=24).contains(&d));
+            n += 1;
+        }
+    }
+    *ground.iter().max().unwrap_or(&255) <= 24 && dark * 10 >= n * 5 && grain * 20 >= n
+}
+
+/// Is there still a picture at `region`, where one was found before? Tolerates
+/// call controls, tooltips and menus over a part of its edge, which
+/// [`find_tiles`] does not. `None` once the picture is gone.
+pub fn tile_at(frame: FrameRef<'_>, region: RegionRect) -> Option<Tile> {
+    let (w, h) = (frame.width as usize, frame.height as usize);
+    let range = MIN_FRAME..=MAX_FRAME;
+    if !range.contains(&w) || !range.contains(&h) || !frame_valid(&frame) {
+        return None;
+    }
+    let px = |v: f32, max: usize| ((v * max as f32).round() as usize).min(max);
+    let bx = Bx {
+        l: px(region.x, w),
+        t: px(region.y, h),
+        r: px(region.x + region.w, w),
+        b: px(region.y + region.h, h),
+    };
+    if bx.r < bx.l + 30 || bx.b < bx.t + 30 {
+        return None;
+    }
+    // Along each side: plain colour outside, another colour inside. A side at
+    // the window border has no outside and says nothing.
+    let side = |column: bool, outside: Option<usize>, inside: usize| -> Option<f32> {
+        let outside = outside?;
+        let at = |line: usize, i: usize| {
+            if column {
+                pixel(&frame, line, i)
+            } else {
+                pixel(&frame, i, line)
+            }
+        };
+        let (from, to) = if column { (bx.t, bx.b) } else { (bx.l, bx.r) };
+        let skip = ((to - from) * 15 / 100).min(32);
+        let (mut hit, mut n) = (0, 0);
+        for i in (from + skip..to - skip).step_by(2) {
+            let o = at(outside, i);
+            let edge = diff(o, at(inside, i)) > BG_TOL && diff(o, at(outside, i + 1)) <= SMOOTH;
+            hit += usize::from(edge);
+            n += 1;
+        }
+        Some(hit as f32 / n.max(1) as f32)
+    };
+    let beyond = |v: usize, max: usize| (v + 2 < max).then_some(v + 2);
+    let sides = [
+        side(true, bx.l.checked_sub(3), bx.l + 2),
+        side(true, beyond(bx.r, w), bx.r - 3),
+        side(false, bx.t.checked_sub(3), bx.t + 2),
+        side(false, beyond(bx.b, h), bx.b - 3),
+    ];
+    let known: Vec<f32> = sides.into_iter().flatten().collect();
+    // A menu may hide one side completely, but not two.
+    let good = known.iter().filter(|s| **s >= 0.5).count();
+    if good * 4 < known.len() * 3 && !dark_picture(&frame, bx) {
+        return None;
+    }
+    Some(Tile {
+        region,
+        confidence: 0.5,
+        camera_off: camera_off(&frame, bx),
+    })
 }
 
 /// Find the camera tiles of one frame, sorted top to bottom, then left to
@@ -430,10 +600,19 @@ pub fn find_tiles(frame: FrameRef<'_>) -> Vec<Tile> {
             continue;
         }
         tried.push(colour);
-        let found = tiles_on(&frame, colour, &mut s);
+        let found = tiles_on(&frame, colour, false, &mut s);
         if better(&found, &best) {
             best = found;
         }
+    }
+
+    if best.is_empty() {
+        if let Some(&ground) = tried.first() {
+            best = tiles_on(&frame, ground, true, &mut s);
+        }
+    }
+    if best.is_empty() {
+        best = tiles_on_gradient(&frame, &mut s);
     }
 
     // Grid consistency: tiles usually have a same-size peer. A small odd one

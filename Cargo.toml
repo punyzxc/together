@@ -31,3 +31,7 @@ opt-level = 3
 [profile.release-small]
 inherits = "release"
 opt-level = "z"
+
+# Reading pictures is slow without optimization: the tests would take minutes.
+[profile.dev.package.together-detect]
+opt-level = 2

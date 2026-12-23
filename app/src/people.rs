@@ -2,7 +2,7 @@
 //! card while the call window is resized, rearranged or a camera blinks out for a moment.
 
 use together_core::RegionRect;
-use together_detect::{FrameRef, Tile};
+use together_detect::{find_tiles, tile_at, FaceFinder, FrameRef, PictureFinder, Tile};
 
 /// Most cards at once.
 pub const MAX_PEOPLE: usize = 6;
@@ -17,6 +17,7 @@ pub struct Person {
     pub slot: usize,
     pub region: RegionRect,
     print: Print,
+    plain: f32,
     seen: u8,
     missed: u8,
 }
@@ -29,6 +30,10 @@ pub type Print = [[u8; 3]; COLS * ROWS];
 
 /// Difference of two prints that is certainly not noise or a person moving about.
 const TELLING: f32 = 12.0;
+/// Difference to the last look after which a picture is another one.
+const OTHER: f32 = 25.0;
+/// With less of the window covered by tiles, one large picture may be there too.
+const LITTLE: f32 = 0.25;
 
 /// The print of `region` in the picture of the call window.
 pub fn print(img: &FrameRef<'_>, region: RegionRect) -> Print {
@@ -63,6 +68,21 @@ pub fn print(img: &FrameRef<'_>, region: RegionRect) -> Print {
     out
 }
 
+/// Share of the most frequent colour in `region`: high for a chat, low for a camera.
+fn plain(img: &FrameRef<'_>, region: RegionRect) -> f32 {
+    let mut count = std::collections::HashMap::<[u8; 3], u32>::new();
+    let to = |v: f32, side: u32| (v * side as f32) as usize;
+    let mut n = 0;
+    for y in (to(region.y, img.height)..to(region.y + region.h, img.height)).step_by(6) {
+        for x in (to(region.x, img.width)..to(region.x + region.w, img.width)).step_by(6) {
+            let p = &img.bgra[y * img.stride + x * 4..];
+            *count.entry([p[0] / 8, p[1] / 8, p[2] / 8]).or_default() += 1;
+            n += 1;
+        }
+    }
+    count.values().copied().max().unwrap_or(0) as f32 / n.max(1) as f32
+}
+
 fn difference(a: &Print, b: &Print) -> f32 {
     let one = |(a, b): (&u8, &u8)| u32::from(a.abs_diff(*b));
     let sum: u32 = a.as_flattened().iter().zip(b.as_flattened()).map(one).sum();
@@ -85,6 +105,13 @@ fn overlap(a: RegionRect, b: RegionRect) -> f32 {
         return 0.0;
     }
     w * h / (a.w * a.h + b.w * b.h - w * h)
+}
+
+/// Share of `a` covered by `b`.
+fn inside(a: RegionRect, b: RegionRect) -> f32 {
+    let w = (a.x + a.w).min(b.x + b.w) - a.x.max(b.x);
+    let h = (a.y + a.h).min(b.y + b.h) - a.y.max(b.y);
+    w.max(0.0) * h.max(0.0) / (a.w * a.h)
 }
 
 impl People {
@@ -116,14 +143,62 @@ impl People {
                 slot,
                 region,
                 print: Print::default(),
+                plain: 0.0,
                 seen: SIGHTINGS,
                 missed: 0,
             })
             .collect();
     }
 
+    /// Looks at a new picture of the call window.
+    pub fn look(
+        &mut self,
+        view: &FrameRef<'_>,
+        pictures: &mut PictureFinder,
+        faces: &mut FaceFinder,
+    ) {
+        let mut tiles = find_tiles(*view);
+        // Controls or a menu may cover the edge of a tile: whoever was there stays.
+        for p in self.0.iter().filter(|p| p.confirmed()) {
+            let taken = tiles
+                .iter()
+                .any(|t| overlap(t.region, p.region) > 0.3 || inside(t.region, p.region) > 0.5);
+            if taken {
+                continue;
+            }
+            let Some(t) = tile_at(*view, p.region) else {
+                continue;
+            };
+            // Something else may have opened in the same place, a chat for example.
+            if difference(&print(view, p.region), &p.print) < OTHER
+                && plain(view, p.region) < (p.plain + 0.15).max(0.5)
+            {
+                tiles.push(t);
+            }
+        }
+        let covered: f32 = tiles.iter().map(|t| t.region.w * t.region.h).sum();
+        if covered < LITTLE {
+            for region in pictures.find(*view, faces) {
+                tiles.retain(|t| inside(t.region, region) < 0.5);
+                tiles.push(Tile {
+                    region,
+                    confidence: 0.5,
+                    camera_off: false,
+                });
+            }
+        }
+        let tiles: Vec<_> = tiles
+            .into_iter()
+            .map(|t| (t, print(view, t.region)))
+            .collect();
+        self.update(&tiles);
+        for p in self.0.iter_mut().filter(|p| p.missed == 0) {
+            p.plain = plain(view, p.region);
+        }
+    }
+
     /// Takes the tiles of a new look with their prints; tiles come in reading order.
-    pub fn update(&mut self, tiles: &[(Tile, Print)]) {
+    fn update(&mut self, tiles: &[(Tile, Print)]) {
         let tiles: Vec<(RegionRect, Print)> = tiles
             .iter()
             .filter(|(t, _)| !t.camera_off)
@@ -152,6 +227,7 @@ impl People {
                     slot,
                     region,
                     print,
+                    plain: 0.0,
                     seen: 1,
                     missed: 0,
                 });
@@ -290,6 +366,104 @@ mod tests {
         }
         p.update(&[room(0.0, 0.2, 0.45, 152), room(0.5, 0.2, 0.45, 77)]);
         assert_eq!(shown(&p), [(0, 0.5), (1, 0.0)]);
+    }
+
+    const W: usize = 640;
+    const H: usize = 360;
+
+    /// Looks at a window drawn by `ink`.
+    fn look(p: &mut People, ink: impl Fn(usize, usize) -> [u8; 3]) {
+        let bgra: Vec<u8> = (0..W * H)
+            .flat_map(|i| {
+                let [b, g, r] = ink(i % W, i / W);
+                [b, g, r, 255]
+            })
+            .collect();
+        let view = FrameRef {
+            width: W as u32,
+            height: H as u32,
+            stride: W * 4,
+            bgra: &bgra,
+        };
+        let (mut pictures, mut faces) = (PictureFinder::new(), FaceFinder::new());
+        p.look(&view, &mut pictures, &mut faces);
+    }
+
+    fn camera(x: usize, y: usize) -> [u8; 3] {
+        [
+            60 + (x % 90) as u8,
+            70 + (y % 80) as u8,
+            120 + ((x + y) % 50) as u8,
+        ]
+    }
+
+    /// Two cameras on a plain background, 300 x 168 each.
+    fn call(x: usize, y: usize) -> [u8; 3] {
+        let (u, v) = (x % 320, y.wrapping_sub(96));
+        let corner =
+            u.wrapping_sub(10).min(309usize.wrapping_sub(u)) + v.min(167usize.wrapping_sub(v));
+        if (10..310).contains(&u) && v < 168 && corner >= 6 {
+            camera(x, y)
+        } else {
+            [20, 17, 17]
+        }
+    }
+
+    #[test]
+    fn controls_over_a_tile_do_not_take_the_card_away() {
+        let mut p = People::default();
+        look(&mut p, call);
+        look(&mut p, call);
+        assert_eq!(shown(&p).len(), 2);
+        for _ in 0..6 {
+            // A bar over the lower edge of both.
+            look(&mut p, |x, y| {
+                if (200..440).contains(&x) && (240..290).contains(&y) {
+                    [70, 62, 60]
+                } else {
+                    call(x, y)
+                }
+            });
+            assert_eq!(shown(&p).len(), 2);
+            assert!(!p.unsettled());
+        }
+        // The camera under the bar is turned off.
+        for _ in 0..3 {
+            look(&mut p, |x, y| match call(x, y) {
+                [20, 17, 17] => [20, 17, 17],
+                _ if x < 320 => [90, 60, 80],
+                c => c,
+            });
+        }
+        assert_eq!(shown(&p).len(), 1);
+    }
+
+    #[test]
+    fn a_chat_in_the_place_of_a_picture_gets_no_card() {
+        let panel = |x: usize, y: usize| x < 160 || y < 24;
+        let mut p = People::default();
+        p.set_fixed(&[RegionRect::new(0.25, 24.0 / 360.0, 0.75, 336.0 / 360.0).unwrap()]);
+        // Mean colours of `camera`, as if it had been looked at before.
+        p.0[0].print = [[104, 109, 144]; COLS * ROWS];
+        let picture = |x, y| {
+            if panel(x, y) {
+                [49, 45, 43]
+            } else {
+                camera(x, y)
+            }
+        };
+        for _ in 0..5 {
+            look(&mut p, picture);
+        }
+        assert_eq!(shown(&p).len(), 1, "a picture between panels stays");
+        for _ in 0..3 {
+            look(&mut p, |x, y| match (panel(x, y), y % 40 < 8 && x < 500) {
+                (true, _) => [49, 45, 43],
+                (_, true) => [220, 220, 220],
+                _ => [62, 56, 54],
+            });
+        }
+        assert!(p.is_empty());
     }
 
     #[test]

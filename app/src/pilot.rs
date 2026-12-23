@@ -6,7 +6,7 @@
 //! for a call it is woken by window events. While cards are shown it looks at the layout of the
 //! call every two seconds; faces are searched only for people who wear a mask.
 
-use crate::people::{print, People, MAX_PEOPLE};
+use crate::people::{People, MAX_PEOPLE};
 use crate::spots::{self, Area, Arrange};
 use std::collections::BTreeMap;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -21,7 +21,7 @@ use together_capture::{
     GpuDevice, RegionSampler, SampleImage,
 };
 use together_core::{ContentSize, RegionRect, Shape, SourceState};
-use together_detect::{find_tiles, Face, FaceFinder, FaceTracker, FrameRef};
+use together_detect::{Face, FaceFinder, FaceTracker, FrameRef, PictureFinder};
 use together_overlay::{
     CardBounds, CardConfig, CardHandle, CardLook, Decor, FacePose, FpsCap, FrameInput, FrameSlot,
     OverlayError, OverlayEvent, OverlayHost,
@@ -236,6 +236,7 @@ struct Worker {
     people: People,
     gpu: Option<Gpu>,
     finder_net: FaceFinder,
+    pictures: PictureFinder,
     watcher: Option<SourceWatcher>,
     look_at: Option<Instant>,
     face_at: Option<Instant>,
@@ -293,6 +294,7 @@ impl Worker {
             people: People::default(),
             gpu: None,
             finder_net: FaceFinder::new(),
+            pictures: PictureFinder::new(),
             watcher: None,
             look_at: None,
             face_at: None,
@@ -500,6 +502,7 @@ impl Worker {
             g.faces.clear();
         }
         self.people.clear();
+        self.pictures = PictureFinder::new();
         self.face_at = None;
         if had {
             (self.sink)(Update::Cards(Vec::new()));
@@ -700,14 +703,11 @@ impl Worker {
                     stride: img.width as usize * 4,
                     bgra: &img.bgra,
                 };
-                let tiles: Vec<_> = find_tiles(view)
-                    .into_iter()
-                    .map(|t| (t, print(&view, t.region)))
-                    .collect();
+                self.people
+                    .look(&view, &mut self.pictures, &mut self.finder_net);
                 if let Some(c) = &mut self.call {
                     c.looked = generation;
                 }
-                self.people.update(&tiles);
             }
         }
         if self.people.is_empty() && !self.people.unsettled() {
