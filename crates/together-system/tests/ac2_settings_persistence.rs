@@ -84,7 +84,10 @@ fn sources_are_identified_by_process_and_class_never_by_window_title() {
     assert_eq!(m["process_name"], "Discord.exe");
     assert_eq!(m["window_class"], "Chrome_WidgetWin_1");
     assert_eq!(m.as_object().unwrap().len(), 2, "no title or other fields");
-    assert!(!text.to_lowercase().contains("title"));
+    assert!(!text
+        .to_lowercase()
+        .replace("subtitle_space", "")
+        .contains("title"));
     // A title-based rule is refused on load (closed schema).
     let mut bad = v.clone();
     bad["sources"][0]["match"]["title"] = json!("Some call");
@@ -202,11 +205,11 @@ fn oversized_file_is_treated_as_corrupt() {
 fn newer_version_is_neither_read_nor_overwritten() {
     let dir = TempDir::new();
     let mut store = SettingsStore::in_dir(&dir.0);
-    let future = br#"{"version":2,"anything":"from the future"}"#;
+    let future = br#"{"version":3,"anything":"from the future"}"#;
     fs::write(store.path(), future).unwrap();
     let out = store.load();
     assert_eq!(out.settings, Settings::default());
-    assert!(matches!(out.status, LoadStatus::NewerVersion { found: 2 }));
+    assert!(matches!(out.status, LoadStatus::NewerVersion { found: 3 }));
     assert!(store.is_read_only());
     assert!(matches!(
         store.save(&Settings::default()),
@@ -222,9 +225,9 @@ fn newer_version_is_neither_read_nor_overwritten() {
 
 #[test]
 fn older_versions_migrate_forward_one_step_at_a_time() {
-    // Version 1 is current, so the real table is empty; the contract rule
-    // (pure vN -> vN+1 steps, in order, version bumped by the runner) is
-    // exercised with an explicit table.
+    // The contract rule (pure vN -> vN+1 steps, in order, version bumped by the
+    // runner) is exercised with an explicit table; the real v1 -> v2 step is
+    // covered in ac5_settings_v2.rs.
     fn v1_to_v2(mut v: Value) -> Result<Value, SettingsError> {
         v["added_in_v2"] = json!("default");
         Ok(v)
