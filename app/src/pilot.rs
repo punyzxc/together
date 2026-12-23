@@ -354,6 +354,7 @@ impl Worker {
                 self.on = false;
                 self.picked = None;
                 self.hang_up();
+                self.gpu = None; // gives the memory back
                 self.watcher = None;
                 self.look_at = None;
                 self.set_state(State::Off);
@@ -644,7 +645,11 @@ impl Worker {
             self.tried.clear();
             self.set_state(State::NoCall);
             // There is a window that would not open: try again soon.
-            let calm = self.watcher.is_none() || !self.candidates().is_empty();
+            let nothing = self.candidates().is_empty();
+            if nothing {
+                self.gpu = None; // waiting may take hours: give the memory back
+            }
+            let calm = self.watcher.is_none() || !nothing;
             return self.look_in(if calm { LOOK_CALM } else { LOOK_RARE });
         }
         let Some(call) = &self.call else {

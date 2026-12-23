@@ -1,119 +1,118 @@
+<p align="center">
+  <img src="docs/images/cover.png" alt="Together: камеры из звонка поверх игры и кино" width="100%">
+</p>
+
 # Together
 
-> Discord обеспечивает связь. Together обеспечивает пользовательский опыт.
+Камеры собеседников из звонка в Discord поверх игры, фильма или любых других окон. Маленькая программа для Windows 11, написанная на Rust.
 
-[Русский](#русский) | [English](#english)
+[English](#english)
 
----
+## Что она делает
 
-## Русский
+Вы созвонились, включили камеры и открыли фильм. Окно звонка пропало за ним. Together находит звонок, находит в нём камеры и показывает каждого отдельной карточкой поверх всего остального. Карточку можно перетащить, изменить колесом мыши, сделать круглой или сердечком, украсить бантом, а на лицо надеть маску.
 
-### Что это
-Together — десктопное приложение для Windows 11. Оно работает рядом с уже идущим звонком (сначала Discord): захватывает окно звонка и превращает плитки камер участников в независимые плавающие карточки, которые можно перетаскивать, менять в размере и оформлять (рамки, формы, фильтры), например поверх фильма.
+Настройка одна: нажать «Показать камеры». Дальше программа сама ждёт звонка и сама убирает карточки, когда он закончился.
 
-### Чем Together не является
-- Не мессенджер и не собственное приложение для видеозвонков, не замена Discord.
-- Нет своего аудио и видео, чатов, аккаунтов, друзей и сервера.
-- Не работает с микрофоном и физической камерой и никогда не запрашивает на них доступ.
-- Только Windows 11.
+<p align="center"><img src="docs/images/window.png" alt="Окно программы: начало, звонок в светлой и тёмной теме" width="900"></p>
 
-### Как это работает
+<p align="center"><img src="docs/images/looks.png" alt="Карточки с украшениями и масками" width="900"></p>
+
+- Камеры находятся сами. Если не вышло, их можно обвести на снимке звонка.
+- Человек сохраняет свою карточку, место и маску, даже если звонок перестроил плитки.
+- Режим «пропускать клики», чтобы карточки не мешали в игре. Выход всегда есть: <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>C</kbd>.
+- Карточки не заходят на субтитры и не попадают в демонстрацию экрана.
+- Светлая и тёмная темы, русский и английский языки.
+
+## Приватность
+
+Together смотрит только на окно звонка и только после вашего нажатия или согласия. Кадры не записываются на диск и никуда не отправляются. Микрофон и камера не нужны, аккаунта, сервера и телеметрии нет. Программа не вмешивается в Discord и не использует его закрытые интерфейсы.
+
+## Сколько это стоит компьютеру
+
+| | Измерено |
+|---|---|
+| Запуск до появления окна | 0,4 с |
+| Окно закрыто, программа ждёт звонка | 0 % процессора, 38 МБ памяти |
+| Две карточки по 30 кадров в секунду | добавляют 0,1–0,3 % процессора и 34 МБ |
+| Две карточки, обе с масками | добавляют 0,8–0,9 % процессора и 44–46 МБ |
+| Пять минут звонка с масками | память не выросла |
+| Размер программы | 14 МБ, один файл |
+
+Процент считается от всего процессора. Замеры сделаны на одном компьютере с имитацией звонка 1280 × 720; повторить: `cargo test --release -p together --test load -- --ignored --nocapture`. Нагрузка на видеокарту отдельно не измерена.
+
+Как это достигнуто: кадры не покидают видеокарту, один захват обслуживает все карточки, лица ищутся только у тех, на ком маска, а закрытое окно ничего не рисует.
+
+## Как устроено
+
+```mermaid
+flowchart LR
+  call["Окно звонка"] -->|Windows Graphics Capture| cap["Захват<br/>together-capture"]
+  cap -->|кадр на видеокарте| cards["Карточки<br/>together-overlay"]
+  cap -->|уменьшенный снимок| find["Поиск камер и лиц<br/>together-detect"]
+  find --> pilot["Автопилот<br/>app/src/pilot.rs"]
+  pilot --> cards
+  ui["Окно, трей, клавиши<br/>Slint"] <-->|команды и события| pilot
 ```
-Окно звонка (выбираете вы) -> захват окна (Windows Graphics Capture)
-  -> поиск плиток камер -> плавающие карточки на рабочем столе
+
+| Часть | За что отвечает |
+|---|---|
+| `crates/together-capture` | находит окна, захватывает одно из них, замечает замершее видео |
+| `crates/together-detect` | находит плитки камер по картинке; ищет лица своей реализацией сети YuNet, без сторонней библиотеки |
+| `crates/together-overlay` | рисует карточки: формы, тень, украшения, маски (Direct3D 11, DirectComposition) |
+| `crates/together-system` | настройки, трей, горячие клавиши, автозапуск, один экземпляр |
+| `app` | автопилот и окно на Slint |
+
+Автопилот живёт в отдельном потоке, поэтому окно никогда не ждёт захвата. Он сам переживает закрытие и сворачивание звонка, новое окно, перестановку плиток и перезапуск драйвера видеокарты.
+
+## Собрать и проверить
+
 ```
-Кадры остаются на видеокарте. Сначала вы выбираете окно, потом подтверждаете или поправляете найденные области.
-
-### Приватность
-- Захват только окна, явно выбранного пользователем, после явного действия.
-- Кадры не пишутся на диск и не уходят в сеть.
-- Нет доступа к микрофону и физической камере; нет аккаунта, телеметрии, собственного сервера.
-- Нет инъекций в чужие процессы, приватных API и токенов Discord, обхода DRM/защищённого контента.
-- Настройки и раскладки хранятся локально (`%APPDATA%\Together`).
-
-### Статус: pre-alpha
-Первый тестовый EXE ещё не выпущен. Пока нет (или не проверено):
-- готового приложения и установщика;
-- стабильного захвата и живых карточек в реальном звонке;
-- автоопределения плиток во всех случаях (ручные области — запасной путь);
-- захвата свёрнутого окна (Windows не отдаёт кадры; будет состояние «источник приостановлен»);
-- защищённых окон, высокого DPI и нескольких мониторов (не проверено);
-- Telegram и браузерных звонков.
-
-Подробности: [PRODUCT.md](PRODUCT.md), [ROADMAP.md](ROADMAP.md), [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
-
-### Сборка
-Cargo-workspace появится вместе с задачей T-12; до этого команды ниже работать не будут. После этого:
-```
-cargo fmt --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
 cargo build --release -p together
+cargo test --workspace
 ```
-Если установщик или линкер падает из-за кириллицы в пути проекта, собирайте из ASCII-пути (копия или junction) или в CI.
 
-### Участие в проекте
-Работа идёт через задачи GitHub и инструмент `crew`. Начните с [JOIN.md](JOIN.md) и [AGENTS.md](AGENTS.md). Архитектура: [ARCHITECTURE.md](ARCHITECTURE.md).
+Нужны Windows 11 и стабильный Rust. Готовая программа: `target/release/Together.exe`, установка не требуется.
 
-### Лицензия
-Лицензия проекта пока не выбрана.
+Тесты не трогают экран: они открывают ненастоящее окно звонка за его пределами и проходят с ним весь путь от поиска до «положили трубку».
 
-### Сторонние компоненты
-Интерфейс использует Slint по лицензии Slint Royalty-free 2.0; в приложении будет показан AboutSlint.
+## Что пока не проверено
+
+- В настоящем звонке Discord программа ещё не проверялась; сейчас это альфа. Проверки идут на имитации.
+- Свёрнутое окно звонка Windows не отдаёт. Окно, закрытое целиком, Discord может перестать рисовать; тогда программа подскажет, что сделать.
+- Игры в исключительном полноэкранном режиме закрывают любые карточки. Помогает «окно без рамки».
+
+Остальное: [известные ограничения](KNOWN_ISSUES.md), [продукт](PRODUCT.md), [архитектура](ARCHITECTURE.md), [дизайн](DESIGN_SYSTEM.md), [как подключиться к работе](JOIN.md).
+
+## Лицензии
+
+Лицензия самого проекта ещё не выбрана. Использованы: [Slint](https://slint.dev) (Royalty-free 2.0), шрифт [Onest](https://github.com/googlefonts/onest) (OFL 1.1), значки [Lucide](https://lucide.dev) (ISC), модель лиц [YuNet](https://github.com/ShiqiYu/YuNet) (BSD-3-Clause). Тексты лицензий: [THIRD_PARTY.txt](app/THIRD_PARTY.txt).
 
 ---
 
 ## English
 
-### What it is
-Together is a Windows 11 desktop app that works next to a call that is already running (Discord first). It captures the call window and turns participants' camera tiles into independent floating cards that you can drag, resize and style (frames, shapes, filters), for example on top of a movie.
+Together shows the cameras of a running Discord call on top of a game, a film or any other window. It is a small native Windows 11 program written in Rust.
 
-### What it is not
-- Not a messenger, not its own video-calling app, not a Discord replacement.
-- No own audio or video, chats, accounts, friends or server.
-- It does not use the microphone or a physical camera and never asks for access to them.
-- Windows 11 only.
+Press "Show the cameras" once. Together finds the call window, finds the camera tiles in it and turns each person into a floating card that you can move, resize, reshape and decorate, or put a mask on. From then on it waits for calls by itself and takes the cards away when a call ends.
 
-### How it works
-```
-Call window (chosen by you) -> window capture (Windows Graphics Capture)
-  -> camera tile detection -> floating cards on the desktop
-```
-Frames stay on the GPU. You pick the window first, then confirm or adjust the detected regions.
+**Privacy.** Only the call window is captured, after your action or consent. Frames are never saved or sent. No microphone or camera access, no account, no server, no telemetry, no tampering with Discord.
 
-### Privacy
-- Only the window explicitly chosen by the user is captured, after an explicit action.
-- Frames are never written to disk or sent over the network.
-- No access to the microphone or physical camera; no account, telemetry or own server.
-- No injection into other processes, no private Discord APIs or tokens, no DRM/protected-content bypass.
-- Settings and layouts are stored locally (`%APPDATA%\Together`).
+**Cost.**
 
-### Status: pre-alpha
-The first test EXE has not been released yet. Not available yet (or not verified):
-- a finished app and installer;
-- stable capture and live cards in a real call;
-- tile auto-detection in every case (manual regions are the fallback);
-- capture of a minimized window (Windows delivers no frames; a "source paused" state is planned);
-- protected windows, high DPI and multi-monitor (not verified);
-- Telegram and browser calls.
+| | Measured |
+|---|---|
+| Start to visible window | 0.4 s |
+| Window closed, waiting for a call | 0 % CPU, 38 MB of memory |
+| Two cards at 30 fps | add 0.1–0.3 % CPU and 34 MB |
+| Two cards, both with masks | add 0.8–0.9 % CPU and 44–46 MB |
+| Five minutes with masks | no memory growth |
+| Program size | 14 MB, one file |
 
-Details: [PRODUCT.md](PRODUCT.md), [ROADMAP.md](ROADMAP.md), [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
+Percent of the whole CPU, one computer, a simulated 1280 × 720 call. GPU load was not measured separately.
 
-### Build
-The Cargo workspace arrives with task T-12; until then the commands below will not work. After that:
-```
-cargo fmt --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-cargo build --release -p together
-```
-If the installer or linker fails because of Cyrillic characters in the project path, build from an ASCII path (copy or junction) or in CI.
+**How it works.** Windows Graphics Capture delivers frames on the graphics card; one capture feeds all cards (Direct3D 11, DirectComposition). A scaled-down picture goes to our own tile detector and a dependency-free port of the YuNet face network. An autopilot on its own thread ties this together and survives closed and minimized windows, rearranged tiles and graphics driver resets. The control window is Slint with a software renderer.
 
-### Contributing
-Work is organized as GitHub issues and the `crew` tool. Start with [JOIN.md](JOIN.md) and [AGENTS.md](AGENTS.md). Architecture: [ARCHITECTURE.md](ARCHITECTURE.md).
+**Status: alpha.** Tested against a simulated call; a real Discord call has not been verified yet.
 
-### License
-The project license has not been chosen yet.
-
-### Third-party notice
-The UI uses Slint under the Slint Royalty-free 2.0 license; AboutSlint will be shown in the app.
+Build: `cargo build --release -p together`. Test: `cargo test --workspace`.

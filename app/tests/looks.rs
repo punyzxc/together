@@ -67,13 +67,13 @@ fn every_look_on_a_card() {
             );
             e.set_color(png::ColorType::Rgba);
             e.set_depth(png::BitDepth::Eight);
-            // The card is premultiplied; the picture is laid on grey here.
             let flat: Vec<u8> = r
                 .bgra
                 .chunks(4)
                 .flat_map(|p| {
-                    let under = |v: u8| v.saturating_add((120 * (255 - p[3] as u32) / 255) as u8);
-                    [under(p[2]), under(p[1]), under(p[0]), 255]
+                    // Premultiplied on the card, plain in a PNG.
+                    let v = |c: u8| (u32::from(c) * 255 / u32::from(p[3]).max(1)).min(255) as u8;
+                    [v(p[2]), v(p[1]), v(p[0]), p[3]]
                 })
                 .collect();
             e.write_header()

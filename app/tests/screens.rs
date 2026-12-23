@@ -87,11 +87,11 @@ fn every_state_renders_in_both_languages_and_themes() {
                 shot(&ui, &format!("{l}-{t}-{name}"), 1.0);
             }
             ui.set_status(Status::Live);
-            ui.set_people(ModelRc::new(VecModel::from(
-                ["everyone", "person", "person"]
-                    .map(|k| i18n::text(lang, k).into())
-                    .to_vec(),
-            )));
+            ui.set_people(ModelRc::new(VecModel::from(vec![
+                i18n::text(lang, "everyone").into(),
+                slint::format!("{} 1", i18n::text(lang, "person")),
+                slint::format!("{} 2", i18n::text(lang, "person")),
+            ])));
             ui.set_cards(2);
             ui.set_frame(1);
             ui.set_mask(3);
@@ -99,8 +99,10 @@ fn every_state_renders_in_both_languages_and_themes() {
             fit(&ui, lang, 1.5);
             shot(&ui, &format!("{l}-{t}-live-150"), 1.5);
             ui.set_cards(0);
+            ui.set_status(Status::Idle);
             shot(&ui, &format!("{l}-{t}-rest-150"), 1.5);
             ui.set_cards(2);
+            ui.set_status(Status::Live);
             fit(&ui, lang, 1.0);
             ui.set_status(Status::Frozen);
             shot(&ui, &format!("{l}-{t}-live-frozen"), 1.0);
