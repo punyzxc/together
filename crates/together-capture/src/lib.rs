@@ -8,7 +8,14 @@
 mod content_state;
 mod device;
 mod error;
+mod region_sampler;
 mod session;
+#[cfg(test)]
+mod session_tests;
+#[cfg(test)]
+mod test_util;
+#[cfg(test)]
+mod test_window;
 
 pub mod discovery;
 
@@ -18,6 +25,7 @@ pub use content_state::{
 };
 pub use device::GpuDevice;
 pub use error::{CaptureError, Result};
+pub use region_sampler::{RegionSampler, SampleImage};
 pub use session::{
     BorderOutcome, CaptureConfig, CaptureEvent, CaptureSession, FrameCallback, FrameSnapshot,
 };

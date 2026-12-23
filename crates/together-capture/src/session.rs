@@ -8,10 +8,10 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use together_core::{ContentSize, SourceState};
 use windows::core::{factory, IInspectable, Interface};
-use windows::Foundation::TypedEventHandler;
+use windows::Foundation::{TimeSpan, TypedEventHandler};
 use windows::Graphics::Capture::{
-    Direct3D11CaptureFramePool, GraphicsCaptureAccess, GraphicsCaptureAccessKind,
-    GraphicsCaptureItem, GraphicsCaptureSession,
+    Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureAccess,
+    GraphicsCaptureAccessKind, GraphicsCaptureItem, GraphicsCaptureSession,
 };
 use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::Graphics::SizeInt32;
@@ -28,6 +28,10 @@ use windows::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindow, IsWindowVisibl
 
 const PIXEL_FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
 const POOL_BUFFERS: i32 = 3;
+/// How long to wait for a full frame after the window grew before restarting the capture.
+const RESIZE_WAIT: Duration = Duration::from_millis(150);
+/// Upper limit of [`CaptureSession::set_min_interval`].
+const MAX_MIN_INTERVAL: Duration = Duration::from_secs(60);
 
 /// Tunables of a capture session.
 #[derive(Debug, Clone)]
@@ -96,7 +100,7 @@ pub struct FrameSnapshot {
     pub srv: ID3D11ShaderResourceView,
     pub texture_size: ContentSize,
     pub content_size: ContentSize,
-    /// Increments with every captured frame.
+    /// Increments with every published frame.
     pub generation: u64,
 }
 
@@ -106,7 +110,9 @@ unsafe impl Send for FrameSnapshot {}
 // SAFETY: see above.
 unsafe impl Sync for FrameSnapshot {}
 
-/// Called on a WinRT thread-pool thread after each new frame; must be quick and non-blocking.
+/// Called after each published frame, on a WinRT thread-pool thread or (for a frame deferred by
+/// [`CaptureSession::set_min_interval`]) on the session's worker. Must be quick and
+/// non-blocking, and must not drop the session.
 pub type FrameCallback = Arc<dyn Fn(&FrameSnapshot) + Send + Sync>;
 
 struct Persist {
@@ -126,6 +132,49 @@ struct Latest {
     last_frame: Instant,
 }
 
+/// Decides which frames are published under a minimum interval.
+#[derive(Default)]
+struct RateGate {
+    last: Option<Instant>,
+}
+
+impl RateGate {
+    /// Earliest time of the next frame. 1/8 of slack absorbs delivery jitter: a 60 Hz source
+    /// capped at 33 ms must yield every second frame, not every third.
+    fn due(&self, min: Duration) -> Option<Instant> {
+        self.last.map(|t| t + (min - min / 8))
+    }
+
+    fn admit(&mut self, now: Instant, min: Duration) -> bool {
+        let open = min.is_zero() || self.due(min).is_none_or(|due| now >= due);
+        if open {
+            self.last = Some(now);
+        }
+        open
+    }
+}
+
+/// A held frame comes first: no restart happens while one is held, so the (possibly past)
+/// resize deadline must not wake the worker then.
+fn next_deadline(held: Option<Instant>, awaiting_resize: Option<Instant>) -> Option<Instant> {
+    held.or(awaiting_resize.map(|t| t + RESIZE_WAIT))
+}
+
+/// State of the frame path, shared by the WGC callback and the worker.
+#[derive(Default)]
+struct Delivery {
+    pool_size: SizeInt32,
+    gate: RateGate,
+    /// Newest frame that arrived too early; published by the worker if nothing newer comes.
+    held: Option<Direct3D11CaptureFrame>,
+    /// Set when a frame of a grown window was unusable and no complete one followed yet.
+    awaiting_resize: Option<Instant>,
+    closed: bool,
+}
+
+// SAFETY: WGC frames of a free-threaded pool are agile; access is serialised by a mutex.
+unsafe impl Send for Delivery {}
+
 struct Inner {
     gpu: Arc<GpuDevice>,
     hwnd: isize,
@@ -134,6 +183,12 @@ struct Inner {
     events: Mutex<Sender<CaptureEvent>>,
     on_frame: Mutex<Option<FrameCallback>>,
     frames: AtomicU64,
+    delivery: Mutex<Delivery>,
+    min_interval_nanos: AtomicU64,
+    commands: Mutex<Sender<Command>>,
+    /// Lets tests exercise the software gate on Windows builds that throttle themselves.
+    #[cfg(test)]
+    no_os_interval: std::sync::atomic::AtomicBool,
     border: Mutex<BorderOutcome>,
     /// `GraphicsCaptureItem.Size` at session creation (a minimized window reports a stale size).
     initial_item_size: Mutex<ContentSize>,
@@ -192,13 +247,69 @@ impl Inner {
         }
     }
 
-    fn on_frame_arrived(&self, pool: &Direct3D11CaptureFramePool, pool_size: &mut SizeInt32) {
+    fn min_interval(&self) -> Duration {
+        Duration::from_nanos(self.min_interval_nanos.load(Ordering::SeqCst))
+    }
+
+    fn command(&self, c: Command) {
+        let _ = lock(&self.commands).send(c);
+    }
+
+    fn on_frame_arrived(&self, pool: &Direct3D11CaptureFramePool) {
+        let mut d = lock(&self.delivery);
         // Keep only the newest queued frame; older ones return to the pool when dropped.
         let mut newest = None;
         while let Ok(f) = pool.TryGetNextFrame() {
             newest = Some(f);
         }
         let Some(frame) = newest else { return };
+        if d.closed {
+            return;
+        }
+        if d.gate.admit(Instant::now(), self.min_interval()) {
+            d.held = None;
+            self.publish(pool, &mut d, frame);
+        } else if d.held.replace(frame).is_none() {
+            // Dropped before the copy; the worker publishes it if it stays the newest.
+            self.command(Command::Wake);
+        }
+    }
+
+    /// When the worker has to act on the frame path, if at all.
+    fn delivery_deadline(&self) -> Option<Instant> {
+        let d = lock(&self.delivery);
+        let held = d
+            .held
+            .as_ref()
+            .map(|_| d.gate.due(self.min_interval()).unwrap_or_else(Instant::now));
+        next_deadline(held, d.awaiting_resize)
+    }
+
+    /// Publishes a due held frame. True if the capture has to be restarted to get a frame.
+    fn flush(&self, pool: &Direct3D11CaptureFramePool) -> bool {
+        let mut d = lock(&self.delivery);
+        if d.held.is_some() && d.gate.admit(Instant::now(), self.min_interval()) {
+            if let Some(frame) = d.held.take() {
+                self.publish(pool, &mut d, frame);
+            }
+        }
+        let restart = d.held.is_none()
+            && d.awaiting_resize
+                .is_some_and(|t| t.elapsed() >= RESIZE_WAIT);
+        if restart {
+            d.awaiting_resize = None;
+        }
+        restart
+    }
+
+    /// Copies `frame` into the persistent texture and notifies. Runs under the delivery lock,
+    /// which keeps frames in order.
+    fn publish(
+        &self,
+        pool: &Direct3D11CaptureFramePool,
+        d: &mut Delivery,
+        frame: Direct3D11CaptureFrame,
+    ) {
         let (Ok(cs), Ok(surface)) = (frame.ContentSize(), frame.Surface()) else {
             return;
         };
@@ -214,13 +325,13 @@ impl Inner {
             return;
         };
 
-        let size_changed = cs.Width != pool_size.Width || cs.Height != pool_size.Height;
+        let size_changed = cs.Width != d.pool_size.Width || cs.Height != d.pool_size.Height;
         if size_changed
             && pool
                 .Recreate(self.gpu.winrt(), PIXEL_FORMAT, POOL_BUFFERS, cs)
                 .is_ok()
         {
-            *pool_size = cs;
+            d.pool_size = cs;
         }
 
         let mut desc = D3D11_TEXTURE2D_DESC::default();
@@ -229,7 +340,12 @@ impl Inner {
         let tex_size = ContentSize::new(desc.Width, desc.Height);
         if content.width > tex_size.width || content.height > tex_size.height {
             // The window grew: this frame still lives in the old, smaller surface (its content
-            // would not fit). The pool was recreated above; the next frame is complete.
+            // would not fit). The pool was recreated above, but a window that does not paint
+            // again sends nothing more: the worker restarts the capture after `RESIZE_WAIT`.
+            if d.awaiting_resize.is_none() {
+                d.awaiting_resize = Some(Instant::now());
+                self.command(Command::Wake);
+            }
             return;
         }
 
@@ -260,6 +376,7 @@ impl Inner {
             (snap, changed)
         };
         drop(frame);
+        d.awaiting_resize = None;
         if content_changed {
             self.emit(CaptureEvent::ContentSizeChanged(content));
         }
@@ -304,6 +421,9 @@ fn create_persist(gpu: &GpuDevice, size: ContentSize) -> windows::core::Result<P
 
 enum Command {
     Stop,
+    /// A new deadline exists on the frame path.
+    Wake,
+    MinInterval,
 }
 
 /// A running capture of one window. Dropping it stops the capture and releases all resources.
@@ -334,6 +454,7 @@ impl CaptureSession {
             return Err(CaptureError::Unsupported);
         }
         let (ev_tx, ev_rx) = mpsc::channel();
+        let (cmd_tx, cmd_rx) = mpsc::channel();
         let inner = Arc::new(Inner {
             gpu,
             hwnd: hwnd.0 as isize,
@@ -348,10 +469,14 @@ impl CaptureSession {
             events: Mutex::new(ev_tx),
             on_frame: Mutex::new(None),
             frames: AtomicU64::new(0),
+            delivery: Mutex::new(Delivery::default()),
+            min_interval_nanos: AtomicU64::new(0),
+            commands: Mutex::new(cmd_tx.clone()),
+            #[cfg(test)]
+            no_os_interval: Default::default(),
             border: Mutex::new(BorderOutcome::default()),
             initial_item_size: Mutex::new(ContentSize::new(0, 0)),
         });
-        let (cmd_tx, cmd_rx) = mpsc::channel();
         let (ready_tx, ready_rx) = mpsc::channel::<Result<()>>();
         let worker_inner = inner.clone();
         let worker = std::thread::Builder::new()
@@ -381,6 +506,24 @@ impl CaptureSession {
         *lock(&self.inner.on_frame) = cb;
     }
 
+    /// Publishes about one frame per `interval` (`None`: every frame; capped at 60 s); 1/8 of
+    /// slack means frames can be as close as 7/8 of it. Earlier frames are dropped before the GPU copy; the last one of a burst is still
+    /// published when the interval has passed. Also asks Windows to deliver less often where
+    /// `MinUpdateInterval` exists.
+    pub fn set_min_interval(&self, interval: Option<Duration>) {
+        let nanos = interval
+            .unwrap_or_default()
+            .min(MAX_MIN_INTERVAL)
+            .as_nanos() as u64;
+        self.inner.min_interval_nanos.store(nanos, Ordering::SeqCst);
+        self.inner.command(Command::MinInterval);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn disable_os_interval(&self) {
+        self.inner.no_os_interval.store(true, Ordering::SeqCst);
+    }
+
     /// The newest frame, if any frame arrived yet.
     pub fn latest(&self) -> Option<FrameSnapshot> {
         lock(&self.inner.latest).snapshot.clone()
@@ -395,7 +538,8 @@ impl CaptureSession {
         lock(&self.inner.latest).content
     }
 
-    /// Total frames received from WGC since the start.
+    /// Total frames published since the start (frames skipped by
+    /// [`Self::set_min_interval`] are not counted).
     pub fn frames_arrived(&self) -> u64 {
         self.inner.frames.load(Ordering::SeqCst)
     }
@@ -441,11 +585,92 @@ impl Drop for ComGuard {
 }
 
 struct Setup {
+    capture: Capture,
+    item: GraphicsCaptureItem,
+    closed_token: i64,
+    /// `MinUpdateInterval` before any change; `None` if this Windows has no such property.
+    default_interval: Option<TimeSpan>,
+}
+
+impl Setup {
+    /// Best effort: the software gate caps the rate either way.
+    fn apply_min_interval(&self, inner: &Inner) {
+        #[cfg(test)]
+        if inner.no_os_interval.load(Ordering::SeqCst) {
+            return;
+        }
+        let Some(default) = self.default_interval else {
+            return;
+        };
+        let min = inner.min_interval();
+        let value = if min.is_zero() {
+            default
+        } else {
+            TimeSpan {
+                Duration: ((min - min / 8).as_nanos() / 100) as i64,
+            }
+        };
+        let _ = self.capture.session.SetMinUpdateInterval(value);
+    }
+
+    /// Replaces the frame pool and capture session (a pool serves only one session): a new
+    /// capture starts with a frame of the current content even if the window never paints
+    /// again. The old capture stays if the new one cannot be created.
+    fn restart(&mut self, inner: &Arc<Inner>) -> windows::core::Result<()> {
+        let new = Capture::new(inner, &self.item)?;
+        if inner.config.request_borderless {
+            let _ = new.session.SetIsBorderRequired(false);
+        }
+        std::mem::replace(&mut self.capture, new).close();
+        lock(&inner.delivery).held = None;
+        self.apply_min_interval(inner);
+        self.capture.session.StartCapture()
+    }
+}
+
+/// One frame pool with its session and handler, not yet started.
+struct Capture {
     pool: Direct3D11CaptureFramePool,
     session: GraphicsCaptureSession,
-    item: GraphicsCaptureItem,
     frame_token: i64,
-    closed_token: i64,
+}
+
+impl Capture {
+    fn new(inner: &Arc<Inner>, item: &GraphicsCaptureItem) -> windows::core::Result<Capture> {
+        let size = item.Size()?;
+        let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
+            inner.gpu.winrt(),
+            PIXEL_FORMAT,
+            POOL_BUFFERS,
+            size,
+        )?;
+        let session = pool.CreateCaptureSession(item)?;
+        let _ = session.SetIsCursorCaptureEnabled(inner.config.capture_cursor);
+        lock(&inner.delivery).pool_size = size;
+        let handler_inner = inner.clone();
+        // The pool comes from the handler's `sender` argument: capturing a clone of it would
+        // make a reference cycle (pool -> handler -> pool).
+        let frame_token = pool.FrameArrived(&TypedEventHandler::<
+            Direct3D11CaptureFramePool,
+            IInspectable,
+        >::new(move |sender, _| {
+            if let Some(pool) = sender.as_ref() {
+                handler_inner.on_frame_arrived(pool);
+            }
+            Ok(())
+        }))?;
+        Ok(Capture {
+            pool,
+            session,
+            frame_token,
+        })
+    }
+
+    fn close(&self) {
+        let _ = self.pool.RemoveFrameArrived(self.frame_token);
+        let _ = self.session.Close();
+        let _ = self.pool.Close();
+    }
 }
 
 fn setup(inner: &Arc<Inner>) -> Result<Setup> {
@@ -456,34 +681,11 @@ fn setup(inner: &Arc<Inner>) -> Result<Setup> {
     let size = item.Size()?;
     *lock(&inner.initial_item_size) =
         ContentSize::new(size.Width.max(0) as u32, size.Height.max(0) as u32);
-    let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
-        inner.gpu.winrt(),
-        PIXEL_FORMAT,
-        POOL_BUFFERS,
-        size,
-    )?;
-    let session = pool.CreateCaptureSession(&item)?;
-    let _ = session.SetIsCursorCaptureEnabled(inner.config.capture_cursor);
+    let capture = Capture::new(inner, &item)?;
     if inner.config.request_borderless {
-        *lock(&inner.border) = request_borderless(&session);
+        *lock(&inner.border) = request_borderless(&capture.session);
     }
-
-    let frame_token = {
-        let inner = inner.clone();
-        let pool_size = Mutex::new(size);
-        // The pool comes from the handler's `sender` argument: capturing a clone of it would
-        // make a reference cycle (pool -> handler -> pool).
-        pool.FrameArrived(
-            &TypedEventHandler::<Direct3D11CaptureFramePool, IInspectable>::new(
-                move |sender, _| {
-                    if let Some(pool) = sender.as_ref() {
-                        inner.on_frame_arrived(pool, &mut lock(&pool_size));
-                    }
-                    Ok(())
-                },
-            ),
-        )?
-    };
+    let default_interval = capture.session.MinUpdateInterval().ok();
     let closed_token = {
         let inner = inner.clone();
         item.Closed(
@@ -493,13 +695,12 @@ fn setup(inner: &Arc<Inner>) -> Result<Setup> {
             }),
         )?
     };
-    session.StartCapture()?;
+    capture.session.StartCapture()?;
     Ok(Setup {
-        pool,
-        session,
+        capture,
         item,
-        frame_token,
         closed_token,
+        default_interval,
     })
 }
 
@@ -524,23 +725,39 @@ fn request_borderless(session: &GraphicsCaptureSession) -> BorderOutcome {
 
 fn worker_main(inner: Arc<Inner>, cmd: Receiver<Command>, ready: Sender<Result<()>>) {
     let _com = ComGuard::mta();
-    let s = match setup(&inner) {
-        Ok(s) => {
-            let _ = ready.send(Ok(()));
-            s
-        }
+    let mut s = match setup(&inner) {
+        Ok(s) => s,
         Err(e) => {
             let _ = ready.send(Err(e));
             return;
         }
     };
-    // A window that is already minimized/hidden will not deliver frames: start Paused.
+    // A window that is already minimized/hidden will not deliver frames: it is Paused before
+    // `start` returns.
     if inner.window_hidden() {
         inner.set_state(SourceState::Paused);
     }
-    // Stop (or a dropped sender) ends the loop; a timeout runs the low-frequency state check.
+    let _ = ready.send(Ok(()));
+    // The loop sleeps until the next state check, a frame deadline or a command.
     let mut monitor = ContentMonitor::new();
-    while let Err(RecvTimeoutError::Timeout) = cmd.recv_timeout(inner.config.check_interval) {
+    let mut next_check = Instant::now() + inner.config.check_interval;
+    loop {
+        let wake = inner
+            .delivery_deadline()
+            .map_or(next_check, |d| d.min(next_check));
+        match cmd.recv_timeout(wake.saturating_duration_since(Instant::now())) {
+            Ok(Command::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+            Ok(Command::MinInterval) => s.apply_min_interval(&inner),
+            Ok(Command::Wake) | Err(RecvTimeoutError::Timeout) => {}
+        }
+        if inner.flush(&s.capture.pool) {
+            // On failure the previous frame stays; the next paint of the window recovers.
+            let _ = s.restart(&inner);
+        }
+        if Instant::now() < next_check {
+            continue;
+        }
+        next_check = Instant::now() + inner.config.check_interval;
         inner.check();
         let frame = {
             let l = lock(&inner.latest);
@@ -559,12 +776,48 @@ fn worker_main(inner: Arc<Inner>, cmd: Receiver<Command>, ready: Sender<Result<(
         }
     }
     drop(monitor);
-    let _ = s.pool.RemoveFrameArrived(s.frame_token);
+    {
+        let mut d = lock(&inner.delivery);
+        d.closed = true;
+        d.held = None;
+    }
     let _ = s.item.RemoveClosed(s.closed_token);
-    let _ = s.session.Close();
-    let _ = s.pool.Close();
+    s.capture.close();
     // Release GPU objects held by the latest snapshot and the persistent texture.
     let mut l = lock(&inner.latest);
     l.snapshot = None;
     l.persist = None;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_held_frame_hides_an_overdue_resize_deadline() {
+        let now = Instant::now();
+        let held = now + Duration::from_secs(1);
+        let overdue = now - Duration::from_secs(1);
+        assert_eq!(next_deadline(Some(held), Some(overdue)), Some(held));
+        assert_eq!(next_deadline(None, Some(now)), Some(now + RESIZE_WAIT));
+        assert_eq!(next_deadline(None, None), None);
+    }
+
+    #[test]
+    fn rate_gate_caps_jittery_sources_and_passes_everything_without_a_limit() {
+        let t0 = Instant::now();
+        let at = |us| t0 + Duration::from_micros(us);
+        let cap = Duration::from_micros(33_333);
+        let mut gate = RateGate::default();
+        // One second of a jittery 60 Hz source gives 30 frames.
+        let published = (0..60u64)
+            .filter(|i| gate.admit(at(i * 16_667 - (i % 3) * 500 + 1_000), cap))
+            .count();
+        assert_eq!(published, 30);
+        let mut gate = RateGate::default();
+        assert!(gate.admit(t0, cap));
+        assert!(!gate.admit(at(10_000), cap));
+        assert!(gate.admit(at(10_000), Duration::ZERO));
+        assert_eq!(gate.due(cap), Some(at(10_000) + (cap - cap / 8)));
+    }
 }
