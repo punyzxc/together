@@ -33,8 +33,8 @@ Together смотрит только на окно звонка и только 
 
 | | Измерено |
 |---|---|
-| Запуск до появления окна | 0,4 с |
-| Окно закрыто, программа ждёт звонка | 0 % процессора, 38 МБ памяти |
+| Запуск до появления окна | 0,4–0,5 с |
+| Окно закрыто, программа ждёт звонка | 0 % процессора, 38–49 МБ памяти (своей около 9 МБ, остальное библиотеки Windows) |
 | Две карточки по 30 кадров в секунду | добавляют 0,1–0,3 % процессора и 34 МБ |
 | Две карточки, обе с масками | добавляют 0,8–0,9 % процессора и 44–46 МБ |
 | Пять минут звонка с масками | память не выросла |
@@ -103,8 +103,8 @@ Press "Show the cameras" once. Together finds the call window, finds the camera 
 
 | | Measured |
 |---|---|
-| Start to visible window | 0.4 s |
-| Window closed, waiting for a call | 0 % CPU, 38 MB of memory |
+| Start to visible window | 0.4–0.5 s |
+| Window closed, waiting for a call | 0 % CPU, 38–49 MB of memory (about 9 MB its own, the rest is Windows libraries) |
 | Two cards at 30 fps | add 0.1–0.3 % CPU and 34 MB |
 | Two cards, both with masks | add 0.8–0.9 % CPU and 44–46 MB |
 | Five minutes with masks | no memory growth |

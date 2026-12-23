@@ -16,7 +16,7 @@
 | [#172](https://github.com/punyzxc/together/pull/172) | #165 | поиск плиток и лиц |
 | [#173](https://github.com/punyzxc/together/pull/173) | #168 | автопилот, простое окно, README; содержит четыре ветки выше |
 | [#176](https://github.com/punyzxc/together/pull/176) | #174 | поиск камер в любом виде окна звонка |
-| ветка задачи [#175](https://github.com/punyzxc/together/issues/175) | #175 | звонок остаётся живым под фильмом |
+| [#177](https://github.com/punyzxc/together/pull/177) | #175 | звонок остаётся живым под фильмом |
 
 ## Решения
 - 2026-12-23. Сначала работа без помощи человека, потом вид. Окно простое и маленькое.
