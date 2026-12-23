@@ -2,7 +2,7 @@
 //! card while the call window is resized, rearranged or a camera blinks out for a moment.
 
 use together_core::RegionRect;
-use together_detect::{find_tiles, tile_at, FaceFinder, FrameRef, PictureFinder, Tile};
+use together_detect::{CameraFinder, FrameRef};
 
 /// Most cards at once.
 pub const MAX_PEOPLE: usize = 6;
@@ -32,8 +32,6 @@ pub type Print = [[u8; 3]; COLS * ROWS];
 const TELLING: f32 = 12.0;
 /// Difference to the last look after which a picture is another one.
 const OTHER: f32 = 25.0;
-/// With less of the window covered by tiles, one large picture may be there too.
-const LITTLE: f32 = 0.25;
 
 /// The print of `region` in the picture of the call window.
 pub fn print(img: &FrameRef<'_>, region: RegionRect) -> Print {
@@ -98,8 +96,14 @@ impl Person {
 #[derive(Debug, Default)]
 pub struct People {
     list: Vec<Person>,
-    /// The last look showed a tile without a picture: camera off, or not drawn now.
-    blank: bool,
+}
+
+/// A camera of the current look.
+#[derive(Debug, Clone, Copy)]
+struct Found {
+    region: RegionRect,
+    print: Print,
+    alive: bool,
 }
 
 fn overlap(a: RegionRect, b: RegionRect) -> f32 {
@@ -109,13 +113,6 @@ fn overlap(a: RegionRect, b: RegionRect) -> f32 {
         return 0.0;
     }
     w * h / (a.w * a.h + b.w * b.h - w * h)
-}
-
-/// Share of `a` covered by `b`.
-fn inside(a: RegionRect, b: RegionRect) -> f32 {
-    let w = (a.x + a.w).min(b.x + b.w) - a.x.max(b.x);
-    let h = (a.y + a.h).min(b.y + b.h) - a.y.max(b.y);
-    w.max(0.0) * h.max(0.0) / (a.w * a.h)
 }
 
 impl People {
@@ -128,9 +125,14 @@ impl People {
         self.shown().next().is_none()
     }
 
-    /// Is there a call in the window, as far as can be seen?
-    pub fn in_call(&self) -> bool {
-        !self.list.is_empty() || self.blank
+    /// Has nobody been seen, not even once?
+    pub fn nobody(&self) -> bool {
+        self.list.is_empty()
+    }
+
+    /// Is somebody with a card not seen now?
+    pub fn missing(&self) -> bool {
+        self.list.iter().any(|p| p.missed > 0)
     }
 
     /// True while something is about to appear or disappear: look again soon.
@@ -140,7 +142,6 @@ impl People {
 
     pub fn clear(&mut self) {
         self.list.clear();
-        self.blank = false;
     }
 
     /// Regions marked by hand: taken as they are.
@@ -161,47 +162,29 @@ impl People {
     }
 
     /// Looks at a new picture of the call window.
-    pub fn look(
-        &mut self,
-        view: &FrameRef<'_>,
-        pictures: &mut PictureFinder,
-        faces: &mut FaceFinder,
-    ) {
-        let mut tiles = find_tiles(*view);
-        // Controls or a menu may cover the edge of a tile: whoever was there stays.
-        for p in self.list.iter().filter(|p| p.confirmed()) {
-            let taken = tiles
-                .iter()
-                .any(|t| overlap(t.region, p.region) > 0.3 || inside(t.region, p.region) > 0.5);
-            if taken {
-                continue;
-            }
-            let Some(t) = tile_at(*view, p.region) else {
-                continue;
-            };
-            // Something else may have opened in the same place, a chat for example.
-            if difference(&print(view, p.region), &p.print) < OTHER
-                && plain(view, p.region) < (p.plain + 0.15).max(0.5)
-            {
-                tiles.push(t);
-            }
-        }
-        self.blank = tiles.iter().any(|t| t.camera_off);
-        let covered: f32 = tiles.iter().map(|t| t.region.w * t.region.h).sum();
-        if covered < LITTLE {
-            for region in pictures.find(*view, faces) {
-                tiles.retain(|t| inside(t.region, region) < 0.5);
-                tiles.push(Tile {
-                    region,
-                    confidence: 0.5,
-                    camera_off: false,
+    pub fn look(&mut self, view: &FrameRef<'_>, finder: &mut CameraFinder) {
+        // Also those seen once: in the dark the face may be gone in the second look.
+        let known: Vec<RegionRect> = self.list.iter().map(|p| p.region).collect();
+        let seen = finder.look(*view, &known);
+        let mut tiles = Vec::new();
+        for c in seen.people {
+            let print = print(view, c.region);
+            // Without a face it is there only because it was before. Something else may have
+            // opened in the same place, a chat for example.
+            let old = self.list.iter().find(|p| p.region == c.region);
+            let doubtful = !c.face
+                && old.is_some_and(|p| {
+                    difference(&print, &p.print) >= OTHER
+                        || (plain(view, c.region) >= (p.plain + 0.15).max(0.5) && !c.alive)
+                });
+            if !doubtful {
+                tiles.push(Found {
+                    region: c.region,
+                    print,
+                    alive: c.alive,
                 });
             }
         }
-        let tiles: Vec<_> = tiles
-            .into_iter()
-            .map(|t| (t, print(view, t.region)))
-            .collect();
         self.update(&tiles);
         for p in self.list.iter_mut().filter(|p| p.missed == 0) {
             p.plain = plain(view, p.region);
@@ -209,21 +192,17 @@ impl People {
     }
 
     /// Takes the tiles of a new look with their prints; tiles come in reading order.
-    fn update(&mut self, tiles: &[(Tile, Print)]) {
-        let tiles: Vec<(RegionRect, Print)> = tiles
-            .iter()
-            .filter(|(t, _)| !t.camera_off)
-            .map(|(t, p)| (t.region, *p))
-            .take(MAX_PEOPLE)
-            .collect();
+    fn update(&mut self, tiles: &[Found]) {
+        let tiles: Vec<Found> = tiles.iter().copied().take(MAX_PEOPLE).collect();
         let matched = self.pair(&tiles);
         let mut used = vec![false; tiles.len()];
         for (p, tile) in self.list.iter_mut().zip(matched) {
             match tile {
                 Some(t) => {
                     used[t] = true;
-                    (p.region, p.print) = tiles[t];
-                    p.seen = p.seen.saturating_add(1);
+                    (p.region, p.print) = (tiles[t].region, tiles[t].print);
+                    // A photo with a face never moves and never gets a card.
+                    p.seen = p.seen.saturating_add(u8::from(tiles[t].alive));
                     p.missed = 0;
                 }
                 None => p.missed += 1,
@@ -231,7 +210,9 @@ impl People {
         }
         self.list
             .retain(|p| p.missed < if p.confirmed() { MISSES } else { 1 });
-        for ((region, print), _) in tiles.into_iter().zip(used).filter(|(_, used)| !used) {
+        for (Found { region, print, .. }, _) in
+            tiles.into_iter().zip(used).filter(|(_, used)| !used)
+        {
             let free = (0..MAX_PEOPLE).find(|s| self.list.iter().all(|p| p.slot != *s));
             if let Some(slot) = free {
                 self.list.push(Person {
@@ -247,9 +228,9 @@ impl People {
     }
 
     /// Which tile belongs to which person.
-    fn pair(&self, tiles: &[(RegionRect, Print)]) -> Vec<Option<usize>> {
-        let over = |p: usize, t: usize| overlap(self.list[p].region, tiles[t].0);
-        let far = |p: usize, t: usize| difference(&self.list[p].print, &tiles[t].1);
+    fn pair(&self, tiles: &[Found]) -> Vec<Option<usize>> {
+        let over = |p: usize, t: usize| overlap(self.list[p].region, tiles[t].region);
+        let far = |p: usize, t: usize| difference(&self.list[p].print, &tiles[t].print);
         // By place: the best overlap first, whoever moved keeps the reading order.
         let by_place = self.greedy(tiles.len(), |p, t| {
             let o = over(p, t);
@@ -297,17 +278,16 @@ impl People {
 mod tests {
     use super::*;
 
-    fn tile(x: f32, y: f32, w: f32, off: bool) -> (Tile, Print) {
-        let tile = Tile {
-            region: RegionRect::new(x, y, w, w).unwrap(),
-            confidence: 0.9,
-            camera_off: off,
-        };
-        (tile, Print::default())
+    fn tile(x: f32, y: f32, w: f32) -> Found {
+        room(x, y, w, 0)
     }
     /// A tile showing a room of this brightness.
-    fn room(x: f32, y: f32, w: f32, light: u8) -> (Tile, Print) {
-        (tile(x, y, w, false).0, [[light; 3]; COLS * ROWS])
+    fn room(x: f32, y: f32, w: f32, light: u8) -> Found {
+        Found {
+            region: RegionRect::new(x, y, w, w).unwrap(),
+            print: [[light; 3]; COLS * ROWS],
+            alive: true,
+        }
     }
     fn shown(p: &People) -> Vec<(usize, f32)> {
         p.shown().map(|p| (p.slot, p.region.x)).collect()
@@ -316,7 +296,7 @@ mod tests {
     #[test]
     fn a_tile_needs_two_looks_and_survives_two_misses() {
         let mut p = People::default();
-        let two = [tile(0.0, 0.2, 0.4, false), tile(0.5, 0.2, 0.4, false)];
+        let two = [tile(0.0, 0.2, 0.4), tile(0.5, 0.2, 0.4)];
         p.update(&two);
         assert!(p.is_empty() && p.unsettled());
         p.update(&two);
@@ -339,19 +319,25 @@ mod tests {
     fn a_rearranged_call_keeps_the_people() {
         let mut p = People::default();
         for _ in 0..2 {
-            p.update(&[tile(0.0, 0.0, 0.3, false), tile(0.35, 0.0, 0.3, false)]);
+            p.update(&[tile(0.0, 0.0, 0.3), tile(0.35, 0.0, 0.3)]);
         }
-        p.update(&[tile(0.2, 0.5, 0.2, false), tile(0.75, 0.5, 0.2, false)]);
+        p.update(&[tile(0.2, 0.5, 0.2), tile(0.75, 0.5, 0.2)]);
         assert_eq!(shown(&p), [(0, 0.2), (1, 0.75)]);
     }
 
     #[test]
-    fn a_camera_turned_off_and_a_single_flash_get_no_card() {
+    fn a_photo_and_a_single_flash_get_no_card() {
         let mut p = People::default();
-        for _ in 0..3 {
-            p.update(&[tile(0.0, 0.0, 0.3, true)]);
+        for _ in 0..5 {
+            let photo = Found {
+                alive: false,
+                ..tile(0.0, 0.0, 0.3)
+            };
+            p.update(&[photo]);
         }
-        p.update(&[tile(0.5, 0.0, 0.3, false)]);
+        assert!(p.is_empty());
+        let mut p = People::default();
+        p.update(&[tile(0.5, 0.0, 0.3)]);
         p.update(&[]);
         assert!(p.is_empty() && !p.unsettled());
     }
@@ -396,8 +382,7 @@ mod tests {
             stride: W * 4,
             bgra: &bgra,
         };
-        let (mut pictures, mut faces) = (PictureFinder::new(), FaceFinder::new());
-        p.look(&view, &mut pictures, &mut faces);
+        p.look(&view, &mut CameraFinder::new());
     }
 
     fn camera(x: usize, y: usize) -> [u8; 3] {
@@ -422,10 +407,25 @@ mod tests {
 
     #[test]
     fn controls_over_a_tile_do_not_take_the_card_away() {
+        // Two people whose faces were seen before; now they look away.
         let mut p = People::default();
-        look(&mut p, call);
-        look(&mut p, call);
-        assert_eq!(shown(&p).len(), 2);
+        let place = |x: f32| RegionRect::new(x / 640.0, 96.0 / 360.0, 300.0 / 640.0, 168.0 / 360.0);
+        p.set_fixed(&[place(10.0).unwrap(), place(330.0).unwrap()]);
+        let bgra: Vec<u8> = (0..W * H)
+            .flat_map(|i| {
+                let [b, g, r] = call(i % W, i / W);
+                [b, g, r, 255]
+            })
+            .collect();
+        for person in &mut p.list {
+            let view = FrameRef {
+                width: W as u32,
+                height: H as u32,
+                stride: W * 4,
+                bgra: &bgra,
+            };
+            person.print = print(&view, person.region);
+        }
         for _ in 0..6 {
             // A bar over the lower edge of both.
             look(&mut p, |x, y| {

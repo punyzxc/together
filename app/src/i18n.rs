@@ -45,9 +45,9 @@ strings! {
     set_looking, "looking", "Ищу звонок", "Looking for the call";
     set_looking_hint, "looking-hint", "Обычно хватает пары секунд.", "It usually takes a couple of seconds.";
     set_no_call, "no-call", "Жду звонок", "Waiting for a call";
-    set_no_call_hint, "no-call-hint", "Откройте Discord или Telegram, дальше всё само.", "Open Discord or Telegram, the rest is automatic.";
+    set_no_call_hint, "no-call-hint", "Откройте Discord, дальше всё само.", "Open Discord, the rest is automatic.";
     set_no_cameras, "no-cameras", "Камер пока не видно", "No cameras yet";
-    set_no_cameras_hint, "no-cameras-hint", "Включите камеру в звонке. Уже включена? Обведите её сами.", "Turn a camera on in the call. Already on? Mark it yourself.";
+    set_no_cameras_hint, "no-cameras-hint", "Программа ищет лица. Включите камеру и немного света. Не помогло? Обведите камеру сами.", "Together looks for faces. Turn on a camera and some light. No luck? Mark the camera yourself.";
     set_minimized, "minimized", "Окно звонка свёрнуто", "The call window is minimized";
     set_minimized_hint, "minimized-hint", "Разверните его: свёрнутое окно не отдаёт видео.", "Restore it: a minimized window gives no video.";
     set_frozen, "frozen", "Видео остановилось", "The video stopped";

@@ -22,7 +22,7 @@ use together_capture::{
     GpuDevice, RegionSampler, SampleImage,
 };
 use together_core::{ContentSize, RegionRect, Shape, SourceState};
-use together_detect::{Face, FaceFinder, FaceTracker, FrameRef, PictureFinder};
+use together_detect::{CameraFinder, Face, FaceTracker, FrameRef};
 use together_overlay::{
     CardBounds, CardConfig, CardHandle, CardLook, Decor, FacePose, FpsCap, FrameInput, FrameSlot,
     OverlayError, OverlayEvent, OverlayHost,
@@ -42,6 +42,10 @@ const FIRST_FRAME: Duration = Duration::from_secs(2);
 const LOOK_RARE: Duration = Duration::from_secs(15);
 /// How soon after a window change the call window is checked for being covered.
 const COVER_SOON: Duration = Duration::from_millis(150);
+/// New frames a second that only a running video gives (looking takes at most five).
+const VIDEO_FPS: f32 = 2.5;
+/// Time between two such chances.
+const PEEK_AGAIN: Duration = Duration::from_secs(120);
 /// A covered call window draws again this long after it was moved aside.
 const WAKING: Duration = Duration::from_millis(1200);
 /// Time a covered window gets to show whether there is a call.
@@ -267,8 +271,7 @@ struct Worker {
     cards: BTreeMap<usize, Card>,
     people: People,
     gpu: Option<Gpu>,
-    finder_net: FaceFinder,
-    pictures: PictureFinder,
+    cameras: CameraFinder,
     watcher: Option<SourceWatcher>,
     look_at: Option<Instant>,
     face_at: Option<Instant>,
@@ -285,6 +288,8 @@ struct Worker {
     /// Covered windows that got their chance to draw, and when it ends. Forgotten when the
     /// user turns to the window.
     peeks: BTreeMap<isize, Instant>,
+    /// When and at which frame the drawing was last checked.
+    pace_from: Option<(Instant, u64)>,
     /// The call window needs a moment to draw again.
     waking: Instant,
     /// The monitors; the tests put theirs where nobody sees it.
@@ -305,9 +310,10 @@ fn choose(list: &[(isize, bool)], tried: &[isize], busy: bool) -> Option<isize> 
         .map(|(h, _)| *h)
 }
 
-/// Only applications made for calls are looked at without being picked.
+/// Only Discord is looked at without being picked. A messenger shows private messages in the
+/// same window as its pictures: it is captured only if the user chooses it.
 fn automatic(c: &SourceCandidate) -> bool {
-    matches!(c.kind, SourceKind::Discord | SourceKind::Telegram)
+    c.kind == SourceKind::Discord
 }
 
 fn fps_cap(fps: u32) -> FpsCap {
@@ -335,8 +341,7 @@ impl Worker {
             cards: BTreeMap::new(),
             people: People::default(),
             gpu: None,
-            finder_net: FaceFinder::new(),
-            pictures: PictureFinder::new(),
+            cameras: CameraFinder::new(),
             watcher: None,
             look_at: None,
             face_at: None,
@@ -348,6 +353,7 @@ impl Worker {
             aside: None,
             front: None,
             peeks: BTreeMap::new(),
+            pace_from: None,
             waking: now,
             screens: Box::new(aside::screens),
         }
@@ -488,6 +494,21 @@ impl Worker {
         }
     }
 
+    fn generation(&self) -> u64 {
+        let frame = self.call.as_ref().and_then(|c| c.session.latest());
+        frame.map_or(0, |f| f.generation)
+    }
+
+    /// Did the window draw all the time since the last question? Video does, a chat does not.
+    fn video_runs(&mut self) -> bool {
+        let now = (Instant::now(), self.generation());
+        let Some((at, from)) = self.pace_from.replace(now) else {
+            return false;
+        };
+        let seconds = (now.0 - at).as_secs_f32();
+        now.1.saturating_sub(from) as f32 >= seconds * VIDEO_FPS
+    }
+
     /// A call window covered by a film would stop drawing: see [`crate::aside`].
     fn keep_alive(&mut self) {
         let Some(hwnd) = self.call.as_ref().map(|c| c.hwnd) else {
@@ -499,9 +520,26 @@ impl Worker {
             return;
         }
         // What a covered window shows is old: give it one chance to draw.
-        if !self.people.in_call() && self.peeks.get(&hwnd).is_some_and(|end| *end <= now) {
-            self.aside = None; // nobody to show: the window need not draw
-            return;
+        if self.people.nobody() {
+            match self.peeks.get(&hwnd).copied() {
+                // Nobody to show: the window need not draw. Another chance comes later, as
+                // somebody may join while a film is on.
+                Some(end) if end <= now => {
+                    if self.aside.is_some() && self.video_runs() {
+                        // A call with a camera that is black: a face may show up any moment.
+                        self.peeks.insert(hwnd, now + PEEK);
+                        return;
+                    }
+                    self.aside = None;
+                    if now >= end + PEEK_AGAIN {
+                        self.peeks.remove(&hwnd);
+                    }
+                    return;
+                }
+                // The picture from before it was covered may still show somebody.
+                None if self.call.as_ref().is_some_and(|c| c.looked == 0) => return,
+                _ => {}
+            }
         }
         let screens = (self.screens)();
         if let Some(a) = &mut self.aside {
@@ -509,6 +547,7 @@ impl Worker {
                 self.aside = None;
             }
         } else if aside::covered(hwnd, &screens) {
+            self.pace_from = Some((now, self.generation()));
             self.peeks.entry(hwnd).or_insert(now + PEEK);
             self.aside = Aside::start(hwnd, &screens);
             self.waking = now + WAKING;
@@ -600,7 +639,7 @@ impl Worker {
             g.faces.clear();
         }
         self.people.clear();
-        self.pictures = PictureFinder::new();
+        self.cameras.reset();
         self.face_at = None;
         if had {
             (self.sink)(Update::Cards(Vec::new()));
@@ -797,7 +836,7 @@ impl Worker {
             return;
         };
         // A window that did not draw since the last look still looks the same.
-        let same = generation == call.looked && !self.people.unsettled();
+        let same = generation == call.looked && !self.people.missing();
         if !same {
             if let Some((generation, img)) = self.sample_layout() {
                 let view = FrameRef {
@@ -806,14 +845,13 @@ impl Worker {
                     stride: img.width as usize * 4,
                     bgra: &img.bgra,
                 };
-                self.people
-                    .look(&view, &mut self.pictures, &mut self.finder_net);
+                self.people.look(&view, &mut self.cameras);
                 if let Some(c) = &mut self.call {
                     c.looked = generation;
                 }
             }
         }
-        if self.people.is_empty() && !self.people.unsettled() {
+        if self.people.is_empty() && (same || !self.people.unsettled()) {
             return self.nobody();
         }
         if let Some(c) = &mut self.call {
@@ -1145,7 +1183,8 @@ impl Worker {
                 // Without a picture the tracker lets go of the mask in time.
                 let img = sample(&mut g.faces, &frame, card.region, w as u32, h as u32);
                 let faces = img.as_ref().map_or_else(Vec::new, |i| {
-                    self.finder_net
+                    self.cameras
+                        .faces()
                         .find(&i.bgra, i.width, i.height, i.width as usize * 4)
                 });
                 let face = card.tracker.update(&faces, now);

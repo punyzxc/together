@@ -32,7 +32,7 @@ const SCENES: [&[[usize; 4]]; 5] = [
     // One person fills the window.
     &[[0, 0, W, H]],
 ];
-/// The scene with one person, who has a painted face (see the fixtures of together-detect).
+/// The scene with one person who fills the window.
 pub const WHOLE: u32 = 4;
 const PAINTING: &[u8] =
     include_bytes!("../../../crates/together-detect/tests/fixtures/painting_160x180.bgr");
@@ -135,10 +135,21 @@ impl Painter {
                 }
             }
         }
-        if scene == WHOLE {
-            for (y, row) in (200..).zip(PAINTING.as_chunks::<{ 160 * 3 }>().0) {
-                for (x, p) in (480 + phase * 4..).zip(row.as_chunks::<3>().0) {
-                    set(&mut pixels, x, y, [p[0], p[1], p[2]]);
+        // Everybody has a face (a painting, see the fixtures of together-detect).
+        for t in SCENES[scene as usize] {
+            let k = (t[3] as f32 * 0.55 / 180.0).max(1.0);
+            let (w, h) = ((160.0 * k) as usize, (180.0 * k) as usize);
+            let (x0, y0) = (t[0] + (t[2] - w) / 2 + phase * 2, t[1] + t[3] / 5);
+            for y in 0..h {
+                for x in 0..w {
+                    let (u, v) = ((x as f32 / k) as usize, (y as f32 / k) as usize);
+                    let i = (v.min(179) * 160 + u.min(159)) * 3;
+                    set(
+                        &mut pixels,
+                        x0 + x,
+                        y0 + y,
+                        [PAINTING[i], PAINTING[i + 1], PAINTING[i + 2]],
+                    );
                 }
             }
         }

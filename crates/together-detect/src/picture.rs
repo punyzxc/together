@@ -8,7 +8,7 @@
 use together_core::RegionRect;
 
 use crate::prep::frame_valid;
-use crate::{FaceFinder, FrameRef};
+use crate::{FaceBox, FaceFinder, FrameRef};
 
 /// Smallest share of the window a picture may have: smaller ones are pictures
 /// in a chat, not a call.
@@ -27,11 +27,11 @@ const LINES: usize = 8;
 
 /// Pixel box, right and bottom exclusive.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Edges {
-    l: usize,
-    t: usize,
-    r: usize,
-    b: usize,
+pub(crate) struct Edges {
+    pub l: usize,
+    pub t: usize,
+    pub r: usize,
+    pub b: usize,
 }
 
 fn diff(a: [u8; 3], b: [u8; 3]) -> u8 {
@@ -198,7 +198,6 @@ fn around(f: FrameRef<'_>, seed: Edges) -> Option<Edges> {
 pub struct PictureFinder {
     last: Vec<[u8; 3]>,
     size: (u32, u32),
-    half: Vec<u8>,
 }
 
 impl PictureFinder {
@@ -209,6 +208,13 @@ impl PictureFinder {
 
     /// Pictures of people in this frame. `faces` is lent for the search.
     pub fn find(&mut self, f: FrameRef<'_>, faces: &mut FaceFinder) -> Vec<RegionRect> {
+        let found = faces.find(f.bgra, f.width, f.height, f.stride);
+        let boxes: Vec<FaceBox> = found.into_iter().map(|f| f.bbox).collect();
+        self.around_faces(f, &boxes)
+    }
+
+    /// Pictures around faces that were found already.
+    pub(crate) fn around_faces(&mut self, f: FrameRef<'_>, faces: &[FaceBox]) -> Vec<RegionRect> {
         if f.width < 64 || f.height < 64 || !frame_valid(&f) {
             self.last.clear();
             return Vec::new();
@@ -232,25 +238,9 @@ impl PictureFinder {
         if moved.iter().filter(|m| **m).count() < 8 {
             return Vec::new();
         }
-        // A face that fills a window is large: half the size is plenty.
-        let (hw, hh) = (w / 2, h / 2);
-        self.half.clear();
-        self.half.reserve(hw * hh * 4);
-        for y in 0..hh {
-            for x in 0..hw {
-                let p = |dx, dy| px.at(y * 2 + dy, x * 2 + dx);
-                let four = [p(0, 0), p(1, 0), p(0, 1), p(1, 1)];
-                for c in 0..3 {
-                    let sum: u32 = four.iter().map(|p| u32::from(p[c])).sum();
-                    self.half.push((sum / 4) as u8);
-                }
-                self.half.push(255);
-            }
-        }
         let mut out: Vec<Edges> = Vec::new();
-        for face in faces.find(&self.half, hw as u32, hh as u32, hw * 4) {
-            let b = face.bbox;
-            let clip = |v: f32, max: usize| (v * 2.0).clamp(0.0, max as f32) as usize;
+        for b in faces {
+            let clip = |v: f32, max: usize| v.clamp(0.0, max as f32) as usize;
             let seed = Edges {
                 l: clip(b.x, w),
                 t: clip(b.y, h),

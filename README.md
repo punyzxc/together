@@ -19,7 +19,7 @@
 <p align="center"><img src="docs/images/looks.png" alt="Карточки с украшениями и масками" width="900"></p>
 
 - Звонок не замирает под фильмом. Discord перестаёт рисовать видео, когда его окно закрыто целиком, поэтому Together отодвигает его в угол экрана, оставляя видимыми 2×2 пикселя, и возвращает на место, как только вы к нему перейдёте. Отключается в настройках.
-- Камеры находятся сами. Если не вышло, их можно обвести на снимке звонка.
+- Сначала ищется человек, потом рамка вокруг него, поэтому камера находится и в тёмной комнате, а приглашения, демонстрации экрана и фотографии карточку не получают. Если не вышло, камеру можно обвести на снимке звонка.
 - Человек сохраняет свою карточку, место и маску, даже если звонок перестроил плитки.
 - Режим «пропускать клики», чтобы карточки не мешали в игре. Выход всегда есть: <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>C</kbd>.
 - Карточки не заходят на субтитры и не попадают в демонстрацию экрана.
@@ -79,7 +79,7 @@ cargo test --workspace
 
 ## Что пока не проверено
 
-- Сейчас это альфа. На настоящем Discord проверено, что окно и место камеры находятся, а закрытое окно продолжает рисовать. Карточка и маска на живом лице ещё не проверены. Подробно: [журнал проверок](docs/TEST_LOG.md).
+- Сейчас это альфа. На настоящем Discord проверено, что окно и место камеры находятся, а закрытое окно продолжает рисовать. На живой камере в тёмной комнате карточка появляется через секунду; маска на живом лице ещё не проверена. Подробно: [журнал проверок](docs/TEST_LOG.md).
 - Свёрнутое окно звонка Windows не отдаёт: его нужно оставить открытым, пусть и под другими окнами.
 - Игры в исключительном полноэкранном режиме закрывают любые карточки. Помогает «окно без рамки».
 
@@ -95,7 +95,7 @@ cargo test --workspace
 
 Together shows the cameras of a running Discord call on top of a game, a film or any other window. It is a small native Windows 11 program written in Rust.
 
-Press "Show the cameras" once. Together finds the call window, finds the camera tiles in it and turns each person into a floating card that you can move, resize, reshape and decorate, or put a mask on. From then on it waits for calls by itself and takes the cards away when a call ends.
+Press "Show the cameras" once. Together finds the Discord window, finds the people in it (faces first, then the picture around them) and turns each person into a floating card that you can move, resize, reshape and decorate, or put a mask on. From then on it waits for calls by itself and takes the cards away when a call ends.
 
 **Privacy.** Only the call window is captured, after your action or consent. Frames are never saved or sent. No microphone or camera access, no account, no server, no telemetry, no tampering with Discord.
 
@@ -116,6 +116,6 @@ Percent of the whole CPU, one computer, a simulated 1280 × 720 call. GPU load w
 
 **Under a film.** Discord stops drawing its video once its window is fully covered. Together moves that window into a corner of the screen with 2×2 pixels showing and puts it back as soon as you turn to it. There is a switch for this.
 
-**Status: alpha.** On a real Discord the window and the camera tile are found and a covered window keeps drawing. A card and a mask on a live face have not been verified yet; most tests use a simulated call.
+**Status: alpha.** On a real Discord the window and the camera tile are found and a covered window keeps drawing. A live camera in a dark room got its card within a second. A mask on a live face has not been verified yet; most tests use a simulated call.
 
 Build: `cargo build --release -p together`. Test: `cargo test --workspace`.
