@@ -122,10 +122,14 @@ pub struct Prefs {
 }
 
 pub enum Cmd {
-    /// The user wants the cameras now: the own one, and those of the call that is found, or
-    /// that is in the window the user picked.
+    /// The user wants the people of a call: of the one that is found, or of the window that was
+    /// picked.
     Go(Option<isize>),
-    /// Start by itself and wait for a call. The own camera stays off until somebody watches it.
+    /// The user wants the own camera on the screen, now.
+    Me,
+    /// Start by itself: wait for somebody to watch the own camera, or for a call if the user
+    /// does not use that. A window of a call shows many pictures that are nobody's camera, so
+    /// it is only searched by itself while there is nothing better.
     Watch,
     /// Cards away, capture off.
     Stop,
@@ -386,6 +390,8 @@ struct Worker {
     tx: Sender<Cmd>,
     state: State,
     on: bool,
+    /// Look for people in the window of a call.
+    search: bool,
     /// The window the user picked, until it closes.
     picked: Option<isize>,
     fixed: Option<Vec<RegionRect>>,
@@ -460,6 +466,7 @@ impl Worker {
             tx,
             state: State::Off,
             on: false,
+            search: false,
             picked: None,
             fixed: None,
             call: None,
@@ -498,6 +505,7 @@ impl Worker {
         w.fixed = self.fixed;
         w.woken = self.woken;
         w.on = self.on;
+        w.search = self.search;
         if w.on {
             let _ = catch_unwind(AssertUnwindSafe(|| {
                 if w.watch {
@@ -562,13 +570,21 @@ impl Worker {
     fn command(&mut self, cmd: Cmd) {
         match cmd {
             Cmd::Go(target) => {
-                self.own.ask(true);
-                self.own_at = self.prefs.own.as_ref().map(|_| Instant::now());
+                self.search = true;
                 self.go(target);
             }
-            Cmd::Watch => self.go(None),
+            Cmd::Me => {
+                self.own.ask(true);
+                self.own_at = Some(Instant::now());
+                self.go(None);
+            }
+            Cmd::Watch => {
+                self.search = self.prefs.own.is_none();
+                self.go(None);
+            }
             Cmd::Stop => {
                 self.on = false;
+                self.search = false;
                 self.own.ask(false);
                 self.own_at = self.prefs.own.as_ref().map(|_| Instant::now());
                 self.picked = None;
@@ -981,6 +997,14 @@ impl Worker {
         }
         if self.graphics_lost() {
             return self.restart_graphics();
+        }
+        if !self.search {
+            self.hang_up();
+            return self.set_state(match (self.own.card(), self.own.asked()) {
+                (Some(_), _) => State::Live,
+                (None, true) => State::Looking,
+                (None, false) => State::NoCall,
+            });
         }
         if self.call.is_none() && !self.dial() {
             self.tried.clear();

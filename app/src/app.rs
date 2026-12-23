@@ -991,7 +991,8 @@ fn connect(ui: &MainWindow) {
         with(|a, ui| {
             a.switch_own(ui, true);
             if a.settings.privacy.own_camera {
-                a.go(ui, None);
+                a.push(ui);
+                a.pilot.send(Cmd::Me);
             }
         });
     });

@@ -167,7 +167,7 @@ export component MainWindow inherits Window {
     property <string> headline: status == Status.looking ? Tr.looking : status == Status.no-call ? Tr.no-call
         : status == Status.no-cameras ? Tr.no-cameras : status == Status.minimized ? Tr.minimized
         : status == Status.frozen ? Tr.frozen : status == Status.failed ? Tr.failed : status == Status.live ? Tr.live : Tr.idle;
-    property <string> hint: status == Status.looking ? Tr.looking-hint : status == Status.no-call ? Tr.no-call-hint
+    property <string> hint: status == Status.looking ? Tr.looking-hint : status == Status.no-call ? (own ? Tr.own-wait-hint : Tr.no-call-hint)
         : status == Status.no-cameras ? Tr.no-cameras-hint : status == Status.minimized ? Tr.minimized-hint
         : status == Status.frozen ? Tr.frozen-hint : status == Status.failed ? Tr.failed-hint : status == Status.live ? "" : Tr.idle-hint;
 
@@ -271,6 +271,7 @@ export component MainWindow inherits Window {
         Rectangle { vertical-stretch: 1; }
         HorizontalLayout {
             spacing: 8px;
+            if root.only-me: PlainButton { horizontal-stretch: 1; height: 46px; text: Tr.show; clicked => { root.main-action(); } }
             if !root.me-here && root.own-note == "": MainButton { horizontal-stretch: 1; text: Tr.own-short; clicked => { root.own-now(); } }
             PlainButton { horizontal-stretch: 1; height: 46px; text: Tr.hide; clicked => { root.cancel(); } }
         }

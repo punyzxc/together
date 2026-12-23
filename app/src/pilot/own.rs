@@ -75,6 +75,10 @@ impl Own {
         self.retry = None;
     }
 
+    pub fn asked(&self) -> bool {
+        self.asked
+    }
+
     /// The user changed something: try at once.
     pub fn forgive(&mut self) {
         self.retry = None;
@@ -240,9 +244,13 @@ impl Worker {
             o.card = None;
         }
         self.report();
-        if self.call.is_some() {
-            self.look_in(LOOK_SOON); // the own picture in the call may go now, or come back
-        }
+        // The state may be another one now, and the own picture in the call may go or come back.
+        let soon = if self.search {
+            LOOK_SOON
+        } else {
+            Duration::ZERO
+        };
+        self.look_in(soon);
     }
 
     pub(super) fn own_dress(&mut self) {

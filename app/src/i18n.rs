@@ -106,6 +106,7 @@ strings! {
     set_own_hint, "own-hint", "Маску увидят все в звонке, а ваша карточка не остановится.", "Everyone in the call sees your mask, and your card never stops.";
     set_own_now, "own-now", "Показать мою камеру", "Show my camera";
     set_own_short, "own-short", "Моя камера", "My camera";
+    set_own_wait_hint, "own-wait-hint", "Вы появитесь на экране, как только в звонке включится камера Together. Или нажмите кнопку.", "You appear on the screen as soon as the call uses the camera Together. Or press the button.";
     set_own_title, "own-title", "Своя камера", "Own camera";
     set_own_text, "own-text", "Together сам берёт вашу камеру и рисует маску. Кнопка «Показать мою камеру» сразу выводит вас на экран, Discord для этого не нужен.", "Together uses your camera itself and draws the mask. \"Show my camera\" puts you on the screen at once, without Discord.";
     set_own_step, "own-step", "Чтобы маску видели в звонке, выберите в Discord камеру Together: Настройки, Голос и видео, Камера. Нет в списке? Перезапустите Discord.", "To show the mask in the call, choose the camera Together in Discord: Settings, Voice & Video, Camera. Not in the list? Restart Discord.";
