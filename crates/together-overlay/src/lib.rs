@@ -19,7 +19,7 @@ mod window;
 
 pub use costume::{Costume, HeadPose, Hold, Light, Material, Model, Piece, HOLDS};
 pub use decor::{Anchor, CardLook, Decor, DecorLayer, FacePoint, FacePose, SpriteImage};
-pub use feed::{Feed, FeedInput, FeedSink};
+pub use feed::{Feed, FeedInput, FeedSink, Planes, Screen};
 pub use geom::fill_crop;
 pub use gfx::Readback;
 pub use host::{

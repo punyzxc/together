@@ -7,12 +7,12 @@ use crate::pace;
 use std::sync::{Mutex, PoisonError};
 use together_camera::share::Sender as Hand;
 use together_camera::{HEIGHT, WIDTH};
-use together_overlay::Feed;
+use together_overlay::{Feed, Planes};
 
 /// The slot of the user's own card, after those of the people in the call.
 pub const ME: usize = MAX_PEOPLE;
 /// How often to ask whether anybody watches.
-const ASK: Duration = Duration::from_millis(1000);
+pub(super) const ASK: Duration = Duration::from_millis(1000);
 /// A camera that failed gets another chance after this.
 const AGAIN: Duration = Duration::from_secs(5);
 /// Pictures in the call that look like the own camera are the own camera.
@@ -147,11 +147,11 @@ impl Worker {
         let costume = self.prefs.outfits.get(ME).and_then(|o| o.mask.clone());
         let Some(g) = self.gpu() else { return };
         let (device, slot) = (g.device.clone(), g.host.frame_slot());
-        let sink = Box::new(move |p: &[u8]| {
+        let sink = Box::new(move |p: &[u8], _| {
             lock(&hand).send(p);
         });
         let size = (WIDTH as u32, HEIGHT as u32);
-        let Ok(feed) = Feed::new(device.device().clone(), size, sink) else {
+        let Ok(feed) = Feed::new(device.device().clone(), size, Planes::I420, sink) else {
             return;
         };
         let masked = costume.is_some();
@@ -167,6 +167,7 @@ impl Worker {
         webcam.set_min_interval(Some(Duration::from_secs(1) / 30));
         let eager = Arc::new(AtomicBool::new(true));
         let (to, input, ask, tx) = (slot.clone(), feed.input(), eager.clone(), self.tx.clone());
+        let friend = self.buddy.extra.clone();
         webcam.set_on_frame(Some(Arc::new(move |f| {
             let frame = FrameInput {
                 srv: f.srv.clone(),
@@ -176,6 +177,9 @@ impl Worker {
                 at: f.at,
             };
             input.frame(frame.clone());
+            if let Some(f) = &*lock(&friend) {
+                f.frame(frame.clone());
+            }
             to.set(frame);
             if ask.swap(false, Ordering::SeqCst) {
                 let _ = tx.send(Cmd::OwnFrame);
@@ -202,6 +206,7 @@ impl Worker {
             return;
         }
         self.own.twins.clear();
+        self.friend_tick();
         self.rest();
         if had {
             self.deal_again();
@@ -226,6 +231,7 @@ impl Worker {
         }
         if wanted {
             let mut all: Vec<_> = self.cards.iter().map(|(s, c)| (*s, c.region)).collect();
+            all.extend(self.extras());
             all.push((ME, RegionRect::FULL));
             let at = self.free_spots(&all)[&ME];
             let Some(slot) = self.own.open.as_ref().map(|o| o.slot.clone()) else {
@@ -245,12 +251,7 @@ impl Worker {
         }
         self.report();
         // The state may be another one now, and the own picture in the call may go or come back.
-        let soon = if self.search {
-            LOOK_SOON
-        } else {
-            Duration::ZERO
-        };
-        self.look_in(soon);
+        self.state_again();
     }
 
     pub(super) fn own_dress(&mut self) {
@@ -262,6 +263,7 @@ impl Worker {
         if !o.masked {
             o.face = Face::default();
             o.feed.set_head(None, Instant::now());
+            self.buddy.set_head(None, Instant::now());
         }
         if let Some(c) = &mut o.card {
             let _ = dress(c, outfit.as_ref());
@@ -307,6 +309,7 @@ impl Worker {
             };
             if o.face.follow(&mut eyes, &frame, RegionRect::FULL) {
                 o.feed.set_head(o.face.pose, frame.at);
+                self.buddy.set_head(o.face.pose, frame.at);
                 if let Some(c) = &o.card {
                     let _ = c.handle.set_head(o.face.pose, frame.at);
                 }

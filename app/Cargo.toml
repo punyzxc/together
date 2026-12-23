@@ -19,7 +19,10 @@ together-core.workspace = true
 together-capture = { path = "../crates/together-capture" }
 together-detect = { path = "../crates/together-detect" }
 together-camera = { path = "../crates/together-camera" }
+together-link = { path = "../crates/together-link" }
 together-overlay = { path = "../crates/together-overlay" }
+# Copies the invitation and reads the one of the friend; the window uses it already.
+arboard = { version = "3", default-features = false }
 together-system = { path = "../crates/together-system" }
 # Winit window + software renderer: no OpenGL/Skia stack, smaller exe, no GPU contention with
 # the card compositor, and idle UI repaints only on damage. `accessibility` = UI Automation.

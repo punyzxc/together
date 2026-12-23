@@ -119,6 +119,8 @@ fn a_long_call_stays_cheap() {
         hide_from_capture: true,
         keep_call_alive: false,
         click_through: false,
+        link: None,
+        dress: Default::default(),
         own: None,
     };
     let pilot =

@@ -42,6 +42,8 @@ fn the_pilot_follows_a_call_without_help() {
         hide_from_capture: true,
         keep_call_alive: false,
         click_through: false,
+        link: None,
+        dress: Default::default(),
         own: None,
     };
     let pilot =

@@ -61,6 +61,7 @@ fn the_own_camera_is_there_when_somebody_watches() {
                 ready[n as usize % ready.len()].clone()
             })
         }),
+        reach: together_link::Reach::Internet,
         masks: Box::new(together_detect::MeshNet::new),
     };
     let mut prefs = Prefs {
@@ -88,6 +89,8 @@ fn the_own_camera_is_there_when_somebody_watches() {
         hide_from_capture: true,
         keep_call_alive: false,
         click_through: false,
+        link: None,
+        dress: Default::default(),
     };
     let pilot = Pilot::with(prefs.clone(), sink(&seen), world, false).expect("pilot");
     // Started by itself: with an own camera the window of the call is left alone.

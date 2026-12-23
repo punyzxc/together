@@ -124,6 +124,10 @@ export component MainWindow inherits Window {
     in property <float> still-aspect;
     in property <[Mark]> marks;
     in property <bool> by-hand;
+    in property <int> choices;               // cards whose looks are chosen here
+    in property <bool> friend-known;
+    in property <bool> friend-up;
+    in property <string> friend-note;
     in property <bool> me-here;              // the own card is on the screen
     in property <bool> only-me;              // the own card is the only one: no call is needed
     property <bool> calm: status == Status.live || (only-me && (status == Status.no-call || status == Status.looking || status == Status.no-cameras));
@@ -152,6 +156,9 @@ export component MainWindow inherits Window {
     callback open-own();
     callback own-switched(bool);
     callback own-now();
+    callback invite();
+    callback join();
+    callback forget-friend();
     callback pick-camera(int);
     callback set-smooth(int);
     callback set-theme(int);
@@ -205,7 +212,8 @@ export component MainWindow inherits Window {
                 VerticalLayout { padding: 10px; Words { text: root.own-note; font-size: Theme.t-small; color: Theme.on-warning; } }
             }
             if !(root.status == Status.frozen && root.sleepy): MainButton { text: Tr.own-now; clicked => { root.own-now(); } }
-            if root.status == Status.idle: PlainButton { text: Tr.show; clicked => { root.main-action(); } }
+            if root.status == Status.idle || root.own: PlainButton { text: root.friend-known ? Tr.friend : Tr.friend-invite; clicked => { root.page = 6; } }
+            if root.status == Status.idle && !root.own: PlainButton { text: Tr.show; clicked => { root.main-action(); } }
             if root.status != Status.idle: PlainButton { text: Tr.cancel; clicked => { root.cancel(); } }
         }
     }
@@ -246,7 +254,7 @@ export component MainWindow inherits Window {
             PickTile { tinted: true; label: Tr.shape-heart; picture: @image-url("../../design/v3/icons/heart.svg"); checked: root.shape == 2; clicked => { root.pick-shape(2); } }
             PickTile { tinted: true; label: Tr.shape-straight; picture: @image-url("../../design/v3/icons/straight.svg"); checked: root.shape == 3; clicked => { root.pick-shape(3); } }
         }
-        if root.cards > 1 && root.calm: Segments {
+        if root.choices > 1 && root.calm: Segments {
             items: root.people;
             current: root.chosen + 1;
             picked(i) => { root.chosen = i - 1; root.chosen-changed(); }
@@ -271,7 +279,7 @@ export component MainWindow inherits Window {
         Rectangle { vertical-stretch: 1; }
         HorizontalLayout {
             spacing: 8px;
-            if root.only-me: PlainButton { horizontal-stretch: 1; height: 46px; text: Tr.show; clicked => { root.main-action(); } }
+            if root.only-me && root.me-here: PlainButton { horizontal-stretch: 1; height: 46px; text: root.friend-known ? Tr.friend : Tr.friend-invite; clicked => { root.page = 6; } }
             if !root.me-here && root.own-note == "": MainButton { horizontal-stretch: 1; text: Tr.own-short; clicked => { root.own-now(); } }
             PlainButton { horizontal-stretch: 1; height: 46px; text: Tr.hide; clicked => { root.cancel(); } }
         }
@@ -286,6 +294,11 @@ export component MainWindow inherits Window {
                 width: 100%;
                 padding-left: Theme.gutter; padding-right: Theme.gutter; padding-bottom: Theme.gutter;
                 SwitchRow { title: Tr.own; hint: Tr.own-hint; on: root.own; flipped(v) => { root.own-switched(v); if (v) { root.open-own(); } } }
+                HorizontalLayout {
+                    padding-top: 9px; padding-bottom: 9px; spacing: 14px;
+                    VerticalLayout { horizontal-stretch: 1; alignment: center; spacing: 2px; Words { text: Tr.friend; } Hint { text: root.friend-up ? Tr.friend-is-up : root.friend-known ? Tr.friend-away : Tr.friend-hint; } }
+                    VerticalLayout { alignment: center; PlainButton { text: Tr.friend-open; clicked => { root.page = 6; } } }
+                }
                 SwitchRow { title: Tr.auto; hint: Tr.auto-hint; on: root.auto-show; flipped(v) => { root.set-auto-show(v); } }
                 SwitchRow { title: Tr.autostart; on: root.autostart; flipped(v) => { root.set-autostart(v); } }
                 SwitchRow { title: Tr.alive; hint: Tr.alive-hint; on: root.alive; flipped(v) => { root.set-alive-mode(v); } }
@@ -379,6 +392,30 @@ export component MainWindow inherits Window {
             }
             if !root.own: MainButton { text: Tr.own-on; clicked => { root.own-switched(true); } }
             if root.own: PlainButton { text: Tr.own-off; clicked => { root.own-switched(false); } }
+        }
+    }
+
+    // ------------------------------------------------------------ friend
+    if root.page == 6: VerticalLayout {
+        Header { title: Tr.friend; back => { root.page = 0; } }
+        VerticalLayout {
+            vertical-stretch: 1; padding: Theme.gutter; padding-top: 6px; spacing: 10px;
+            if root.friend-known: HorizontalLayout {
+                spacing: 8px; alignment: start;
+                VerticalLayout { alignment: center; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: root.friend-up ? Theme.live : Theme.accent; } }
+                Words { text: root.friend-up ? Tr.friend-is-up : Tr.friend-away; font-size: 17px; font-weight: Theme.w-title; }
+            }
+            Words { text: root.friend-known ? Tr.friend-known-text : Tr.friend-text; }
+            if !root.friend-known: Words { text: Tr.friend-steps; color: Theme.text-soft; }
+            Words { text: Tr.friend-private; font-size: Theme.t-small; color: Theme.text-soft; }
+            Rectangle { vertical-stretch: 1; }
+            if root.friend-note != "": Rectangle {
+                background: Theme.warning; border-radius: Theme.r-tile;
+                VerticalLayout { padding: 10px; Words { text: root.friend-note; font-size: Theme.t-small; color: Theme.on-warning; } }
+            }
+            if !root.friend-known: MainButton { text: Tr.friend-copy; clicked => { root.invite(); } }
+            if !root.friend-known: PlainButton { text: Tr.friend-paste; clicked => { root.join(); } }
+            if root.friend-known: PlainButton { text: Tr.friend-forget; clicked => { root.forget-friend(); } }
         }
     }
 

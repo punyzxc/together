@@ -41,6 +41,8 @@ fn prefs(left: i32, keep_call_alive: bool) -> Prefs {
         hide_from_capture: true,
         keep_call_alive,
         click_through: false,
+        link: None,
+        dress: Default::default(),
         own: None,
         area: Area {
             x: left + 6000,
@@ -79,6 +81,7 @@ fn world(call: &Arc<AtomicIsize>, sleeps: bool, wakes: &Arc<Wakes>) -> World {
             true
         }),
         camera: Box::new(|_, _, _| panic!("the real camera must stay off")),
+        reach: together_link::Reach::Internet,
         masks: Box::new(together_detect::MeshNet::new),
     }
 }

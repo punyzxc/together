@@ -6,7 +6,7 @@ use common::*;
 use std::sync::mpsc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use together_overlay::{Costume, Feed, HeadPose, Hold, Light, Model, Piece, HOLDS};
+use together_overlay::{Costume, Feed, HeadPose, Hold, Light, Model, Piece, Planes, Screen, HOLDS};
 
 const W: usize = 640;
 const H: usize = 360;
@@ -46,8 +46,8 @@ fn close(a: [u8; 3], b: [u8; 3]) -> bool {
 fn other_programs_get_the_finished_picture() {
     let Some(device) = device() else { return };
     let (tx, rx) = mpsc::channel();
-    let sink = Box::new(move |p: &[u8]| drop(tx.send(p.to_vec())));
-    let feed = Feed::new(device.clone(), (W as u32, H as u32), sink).expect("a feed");
+    let sink = Box::new(move |p: &[u8], _: Option<HeadPose>| drop(tx.send(p.to_vec())));
+    let feed = Feed::new(device.clone(), (W as u32, H as u32), Planes::I420, sink).expect("a feed");
     let input = feed.input();
     // Wider than the picture: red on the left, green, blue on the right; the edges are cut.
     let show = |n| {
@@ -117,4 +117,45 @@ fn other_programs_get_the_finished_picture() {
     eprintln!("a picture takes {:?}, at most {:?}", times[20], times[39]);
     drop(feed);
     assert!(rx.try_recv().is_err(), "nothing after the end");
+}
+
+/// Out as NV12 and in again: the same colours, and the place of the head comes along.
+#[test]
+fn a_picture_for_a_friend_comes_back_the_same() {
+    let Some(device) = device() else { return };
+    let (tx, rx) = mpsc::channel();
+    let feed = |planes| {
+        let tx = tx.clone();
+        let sink = Box::new(move |p: &[u8], h| drop(tx.send((p.to_vec(), h))));
+        Feed::new(device.clone(), (W as u32, H as u32), planes, sink).expect("a feed")
+    };
+    let next = || rx.recv_timeout(Duration::from_secs(5)).expect("a picture");
+    let colours = |x: u32, y: u32| [(x / 3) as u8, (y / 2) as u8, 200 - (x / 5) as u8];
+    let first = feed(Planes::Nv12);
+    let input = frame(&device, (W as u32, H as u32), 1, colours);
+    let pose = HeadPose {
+        turn: [1.0, 0.0, 0.0, 0.0],
+        centre: (0.25, 0.5),
+        scale: 0.02,
+        moves: [[0.0; 3]; HOLDS],
+        light: Light::default(),
+    };
+    first.set_head(Some(pose), input.at);
+    first.input().frame(input);
+    let (nv12, head) = next();
+    assert_eq!(
+        head,
+        Some(pose),
+        "where the head is in exactly this picture"
+    );
+    let mut screen = Screen::new(&device).expect("a screen");
+    let size = (W as u32, H as u32);
+    assert!(screen.show(size, &nv12[1..], Instant::now()).is_err());
+    let shown = screen.show(size, &nv12, Instant::now()).expect("a frame");
+    // Read through a second feed: what the first one saw and what came back are the same.
+    let second = feed(Planes::Nv12);
+    second.input().frame(shown);
+    let (again, _) = next();
+    let worst = nv12.iter().zip(&again).map(|(a, b)| a.abs_diff(*b)).max();
+    assert!(worst < Some(6), "{worst:?}");
 }

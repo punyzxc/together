@@ -7,7 +7,9 @@ use crate::awake;
 use crate::camera;
 use crate::decor::{self, Wardrobe, FRAMES, MASKS};
 use crate::i18n::{self, Lang};
-use crate::pilot::{Cmd, Outfit, OwnCamera, Pilot, Prefs, State, Update, ME};
+use crate::pilot::{
+    Cmd, Dress, LinkPrefs, Outfit, OwnCamera, Pilot, Prefs, State, Update, FRIEND, ME,
+};
 use crate::spots::{self, Area, Arrange};
 use crate::store;
 use crate::{MainWindow, Mark, Pick, Status, Theme, Worn};
@@ -18,6 +20,7 @@ use std::time::Duration;
 use together_capture::discovery::{SourceCandidate, SourceKind};
 use together_capture::{webcams, WebcamFault, WebcamInfo};
 use together_core::{Border, RegionRect, Shape};
+use together_link::{Friend, Key, Link, News};
 use together_overlay::{CardBounds, CardLook};
 use together_system::autostart::{Autostart, RegistryAutostart};
 use together_system::settings::{
@@ -62,6 +65,8 @@ struct App {
     lang: Lang,
     windows: Vec<SourceCandidate>,
     cameras: Vec<WebcamInfo>,
+    /// The user asked for a code or has one: the link runs although there is no friend yet.
+    inviting: bool,
     marks: Vec<RegionRect>,
     /// "Not now" was the answer to restarting Discord.
     later: bool,
@@ -238,11 +243,27 @@ impl App {
             subtitles: s.ui.subtitle_space,
             hide_from_capture: s.privacy.hide_from_capture,
             keep_call_alive: s.ui.keep_call_alive,
+            link: self.link(),
+            dress: Dress {
+                frame: decor::index_of(FRAMES, s.cards[ME].decor.frame.as_deref()) as u8,
+                mask: decor::index_of(MASKS, s.cards[ME].decor.mask.as_deref()) as u8,
+            },
             own: s.privacy.own_camera.then(|| OwnCamera {
                 id: s.privacy.camera_id.clone(),
             }),
             click_through: self.clicks,
         }
+    }
+
+    /// The connection, if there is a friend or one is invited right now.
+    fn link(&self) -> Option<LinkPrefs> {
+        let p = &self.settings.privacy;
+        let friend = p.friend.as_deref().and_then(Friend::from_text);
+        if friend.is_none() && !self.inviting {
+            return None;
+        }
+        let key = p.link_key.as_deref().and_then(Key::from_text)?;
+        Some(LinkPrefs { key, friend })
     }
 
     fn push(&mut self, ui: &MainWindow) {
@@ -280,11 +301,16 @@ impl App {
         self.pilot.send(Cmd::Go(target));
     }
 
+    /// The cards whose looks are chosen here.
+    fn mine(&self) -> impl Iterator<Item = usize> + '_ {
+        self.cards.iter().copied().filter(|s| *s != FRIEND)
+    }
+
     /// The slots the pickers change: the chosen person or everyone.
     fn targets(&self, ui: &MainWindow) -> std::ops::Range<usize> {
         let picked = usize::try_from(ui.get_chosen()).ok();
-        match picked.and_then(|i| self.cards.get(i)) {
-            Some(&slot) if self.cards.len() > 1 => slot..slot + 1,
+        match picked.and_then(|i| self.mine().nth(i)) {
+            Some(slot) if self.mine().count() > 1 => slot..slot + 1,
             _ => 0..self.settings.cards.len(),
         }
     }
@@ -292,21 +318,24 @@ impl App {
     // ------------------------------------------------------------ window
 
     fn show_people(&self, ui: &MainWindow) {
-        let n = self.cards.len();
-        let mut names = vec![i18n::text(self.lang, "everyone").into()];
+        // What the friend wears is the choice of the friend.
+        let cards: Vec<usize> = self.mine().collect();
+        let text = |key| i18n::text(self.lang, key);
+        let mut names: Vec<SharedString> = vec![text("everyone").into()];
         // The user's own card is the last one.
         names.extend(
-            self.cards
+            cards
                 .iter()
                 .enumerate()
-                .map(|(i, slot)| match (slot, n) {
-                    (&ME, _) => i18n::text(self.lang, "you").into(),
-                    (_, 0..=2) => slint::format!("{} {}", i18n::text(self.lang, "person"), i + 1),
+                .map(|(i, slot)| match (*slot, cards.len()) {
+                    (ME, _) => text("you").into(),
+                    (_, 0..=2) => slint::format!("{} {}", text("person"), i + 1),
                     _ => slint::format!("{}", i + 1),
                 }),
         );
         ui.set_people(ModelRc::new(VecModel::from(names)));
-        ui.set_cards(n as i32);
+        ui.set_cards(self.cards.len() as i32);
+        ui.set_choices(cards.len() as i32);
     }
 
     fn show_choices(&self, ui: &MainWindow) {
@@ -325,6 +354,7 @@ impl App {
         ui.set_private_cards(s.privacy.hide_from_capture);
         ui.set_alive(s.ui.keep_call_alive);
         ui.set_own(s.privacy.own_camera);
+        ui.set_friend_known(s.privacy.friend.is_some());
         ui.set_smooth(match s.performance_mode {
             PerformanceMode::Eco => 0,
             PerformanceMode::Balanced => 1,
@@ -441,6 +471,74 @@ impl App {
         self.show_choices(ui);
     }
 
+    // ------------------------------------------------------------ friend
+
+    fn friend_note(&self, ui: &MainWindow, key: &str) {
+        ui.set_friend_note(i18n::text(self.lang, key).into());
+    }
+
+    /// Gets the link going, with a key of our own the first time.
+    fn start_link(&mut self, ui: &MainWindow) {
+        self.inviting = true;
+        let p = &mut self.settings.privacy;
+        if p.link_key.as_deref().and_then(Key::from_text).is_none() {
+            p.link_key = Some(Key::new().to_text());
+        }
+        self.changed(ui);
+    }
+
+    fn invite(&mut self, ui: &MainWindow) {
+        self.start_link(ui);
+        self.pilot.send(Cmd::Invite);
+    }
+
+    fn join(&mut self, ui: &MainWindow) {
+        let text = arboard::Clipboard::new().and_then(|mut c| c.get_text());
+        match text.ok().filter(|t| Link::is_code(t)) {
+            Some(code) => {
+                self.start_link(ui);
+                self.friend_note(ui, "friend-joining");
+                self.pilot.send(Cmd::Join(code));
+            }
+            None => self.friend_note(ui, "friend-no-code"),
+        }
+    }
+
+    fn forget_friend(&mut self, ui: &MainWindow) {
+        self.pilot.send(Cmd::Forget);
+        self.inviting = false;
+        self.settings.privacy.friend = None;
+        ui.set_friend_known(false);
+        ui.set_friend_up(false);
+        ui.set_friend_note("".into());
+        self.changed(ui);
+    }
+
+    fn on_link(&mut self, ui: &MainWindow, n: News) {
+        match n {
+            News::Invite(code) => {
+                let copied = arboard::Clipboard::new().and_then(|mut c| c.set_text(code));
+                let key = if copied.is_ok() {
+                    "friend-copied"
+                } else {
+                    "friend-not-copied"
+                };
+                self.friend_note(ui, key);
+            }
+            News::Met(f) => {
+                self.settings.privacy.friend = Some(f.to_text());
+                self.inviting = false;
+                ui.set_friend_known(true);
+                ui.set_friend_note("".into());
+                self.changed(ui);
+            }
+            News::NotMet => self.friend_note(ui, "friend-not-met"),
+            News::Up { .. } => ui.set_friend_up(true),
+            News::Down => ui.set_friend_up(false),
+            News::Dark | News::Whole | News::Frame(_) => {}
+        }
+    }
+
     // ------------------------------------------------------------ events
 
     fn on_update(&mut self, ui: &MainWindow, u: Update) {
@@ -467,7 +565,7 @@ impl App {
             Update::Cards(slots) => {
                 // "Participant 2" is the second card, whatever its slot; a new set starts over.
                 self.cards = slots;
-                ui.set_only_me(self.cards == [ME]);
+                ui.set_only_me(!self.cards.is_empty() && self.cards.iter().all(|s| *s >= ME));
                 ui.set_me_here(self.cards.contains(&ME));
                 ui.set_chosen(-1);
                 self.show_people(ui);
@@ -489,6 +587,7 @@ impl App {
                 });
                 self.own_note(ui, key);
             }
+            Update::Link(n) => self.on_link(ui, n),
             Update::Activated => self.open(ui),
             Update::Still(still) => {
                 let picture = still.map(|i| {
@@ -753,6 +852,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
             keep_call_alive: false,
             click_through: false,
             own: None,
+            link: None,
+            dress: Dress::default(),
         },
         Box::new(move |u| {
             let _ = wake.upgrade_in_event_loop(move |_| {
@@ -803,6 +904,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         has_hotkey: false,
         lang: Lang::Ru,
         cameras: Vec::new(),
+        inviting: false,
         windows: Vec::new(),
         marks,
         later: false,
@@ -980,6 +1082,15 @@ fn connect(ui: &MainWindow) {
             a.changed(ui);
             a.show_choices(ui);
         });
+    });
+    ui.on_invite(|| {
+        with(|a, ui| a.invite(ui));
+    });
+    ui.on_join(|| {
+        with(|a, ui| a.join(ui));
+    });
+    ui.on_forget_friend(|| {
+        with(|a, ui| a.forget_friend(ui));
     });
     ui.on_open_own(|| {
         with(|a, ui| a.open_own(ui));

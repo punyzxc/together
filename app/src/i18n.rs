@@ -107,6 +107,24 @@ strings! {
     set_own_now, "own-now", "Показать мою камеру", "Show my camera";
     set_own_short, "own-short", "Моя камера", "My camera";
     set_own_wait_hint, "own-wait-hint", "Вы появитесь на экране, как только в звонке включится камера Together. Или нажмите кнопку.", "You appear on the screen as soon as the call uses the camera Together. Or press the button.";
+    set_friend, "friend", "Друг", "Friend";
+    set_friend_hint, "friend-hint", "Видеть друг друга напрямую, без окна Discord.", "See each other directly, without the window of Discord.";
+    set_friend_open, "friend-open", "Открыть", "Open";
+    set_friend_invite, "friend-invite", "Позвать друга", "Invite a friend";
+    set_friend_text, "friend-text", "Ваши камеры идут друг другу напрямую. Окно Discord не нужно, его можно свернуть. Голос остаётся в Discord.", "Your cameras go to each other directly. The window of Discord is not needed, you can minimize it. The voice stays in Discord.";
+    set_friend_steps, "friend-steps", "Together нужен обоим. Один копирует приглашение и отправляет его другому. Второй копирует этот текст и нажимает «Вставить приглашение». Это нужно один раз.", "You both need Together. One of you copies the invitation and sends it. The other one copies that text and presses \"Paste an invitation\". Once is enough.";
+    set_friend_private, "friend-private", "Видео зашифровано и идёт прямо на компьютер друга. Если сеть этого не позволяет, оно проходит через общий сервер, который его не видит.", "The video is encrypted and goes straight to the computer of your friend. If the network does not allow that, it passes a public server that cannot see it.";
+    set_friend_copy, "friend-copy", "Скопировать приглашение", "Copy an invitation";
+    set_friend_paste, "friend-paste", "Вставить приглашение", "Paste an invitation";
+    set_friend_copied, "friend-copied", "Приглашение скопировано. Отправьте его другу и не закрывайте Together. Оно сработает один раз.", "The invitation is copied. Send it to your friend and keep Together open. It works once.";
+    set_friend_not_copied, "friend-not-copied", "Скопировать не получилось. Попробуйте ещё раз.", "It could not be copied. Please try again.";
+    set_friend_no_code, "friend-no-code", "Сначала скопируйте сообщение с приглашением, потом нажмите «Вставить».", "Copy the message with the invitation first, then press Paste.";
+    set_friend_joining, "friend-joining", "Соединяюсь, это может занять полминуты.", "Connecting, this may take half a minute.";
+    set_friend_not_met, "friend-not-met", "Не соединилось. Проверьте, что у друга открыт Together, и возьмите новое приглашение.", "No connection. Make sure that Together is open on the other side, and use a new invitation.";
+    set_friend_is_up, "friend-is-up", "Друг на связи", "Your friend is connected";
+    set_friend_away, "friend-away", "Жду друга", "Waiting for your friend";
+    set_friend_known_text, "friend-known-text", "Соединение включается само, когда Together открыт у обоих. Друг появится на экране, как только покажет свою камеру.", "You are connected whenever Together is open on both sides. Your friend appears as soon as they show their camera.";
+    set_friend_forget, "friend-forget", "Забыть друга", "Forget this friend";
     set_own_title, "own-title", "Своя камера", "Own camera";
     set_own_text, "own-text", "Together сам берёт вашу камеру и рисует маску. Кнопка «Показать мою камеру» сразу выводит вас на экран, Discord для этого не нужен.", "Together uses your camera itself and draws the mask. \"Show my camera\" puts you on the screen at once, without Discord.";
     set_own_step, "own-step", "Чтобы маску видели в звонке, выберите в Discord камеру Together: Настройки, Голос и видео, Камера. Нет в списке? Перезапустите Discord.", "To show the mask in the call, choose the camera Together in Discord: Settings, Voice & Video, Camera. Not in the list? Restart Discord.";
@@ -149,7 +167,7 @@ strings! {
     set_mark_hint, "mark-hint", "Проведите мышью по каждой. Лишнюю нажмите, чтобы убрать.", "Drag over each one. Click a mark to remove it.";
     set_mark_empty, "mark-empty", "Снимка нет. Откройте окно звонка и попробуйте ещё раз.", "No picture. Open the call window and try again.";
     set_done, "done", "Готово", "Done";
-    set_about, "about", "Together смотрит только на окно звонка. Кадры не сохраняются и никуда не отправляются. Ваша камера включается, только если вы разрешили «Свою камеру». Микрофон не нужен.", "Together looks only at the call window. Frames are never saved or sent. Your camera is only used if you allowed your own camera. The microphone is never used.";
+    set_about, "about", "Видео нигде не сохраняется. Ваша камера включается, только если вы разрешили «Свою камеру», и видна только звонку, где выбрана камера Together, и вашему другу. Микрофон не нужен.", "Video is never saved. Your camera is only used if you allowed your own camera, and only seen by the call that uses the camera Together and by your friend. The microphone is never used.";
     set_licences, "licences", "Шрифт Onest (OFL 1.1), значки Lucide (ISC), поиск лиц YuNet (BSD-3-Clause, © 2015-2019 Shiqi Yu), точки лица MediaPipe (Apache 2.0).", "Onest font (OFL 1.1), Lucide icons (ISC), YuNet face detection (BSD-3-Clause, © 2015-2019 Shiqi Yu), MediaPipe face points (Apache 2.0).";
 }
 

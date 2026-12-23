@@ -134,6 +134,12 @@ pub struct Privacy {
     /// Which one; missing: the first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera_id: Option<String>,
+    /// The key of this computer for the connection with the friend, and the public one of the
+    /// friend. Written once the user invited somebody or was invited.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub friend: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -341,6 +347,8 @@ impl Default for Settings {
                 hide_from_capture: true,
                 own_camera: false,
                 camera_id: None,
+                link_key: None,
+                friend: None,
             },
             hotkeys: Hotkeys {
                 toggle_click_through: "Ctrl+Alt+C".into(),

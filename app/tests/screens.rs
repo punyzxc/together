@@ -92,6 +92,7 @@ fn every_state_renders_in_both_languages_and_themes() {
                 slint::format!("{} 2", i18n::text(lang, "person")),
             ])));
             ui.set_cards(2);
+            ui.set_choices(2);
             ui.set_frame(1);
             ui.set_mask(3);
             shot(&ui, &format!("{l}-{t}-live"), 1.0);
@@ -112,6 +113,24 @@ fn every_state_renders_in_both_languages_and_themes() {
             shot(&ui, &format!("{l}-{t}-wake"), 1.0);
             ui.set_page(1);
             shot(&ui, &format!("{l}-{t}-settings"), 1.0);
+            ui.set_page(6);
+            shot(&ui, &format!("{l}-{t}-friend"), 1.0);
+            ui.set_friend_note(i18n::text(lang, "friend-copied").into());
+            shot(&ui, &format!("{l}-{t}-friend-invited"), 1.0);
+            ui.set_friend_note("".into());
+            ui.set_friend_known(true);
+            ui.set_friend_up(true);
+            shot(&ui, &format!("{l}-{t}-friend-up"), 1.0);
+            ui.set_page(0);
+            ui.set_sleepy(false);
+            ui.set_only_me(true);
+            ui.set_me_here(true);
+            ui.set_choices(1);
+            shot(&ui, &format!("{l}-{t}-live-friend"), 1.0);
+            ui.set_only_me(false);
+            ui.set_me_here(false);
+            ui.set_choices(2);
+            ui.set_sleepy(true);
             ui.set_page(5);
             shot(&ui, &format!("{l}-{t}-own"), 1.0);
             ui.set_cameras(ModelRc::new(VecModel::from(vec![

@@ -5,4 +5,4 @@ mod link;
 mod order;
 
 pub use iroh::address_lookup::memory::MemoryLookup;
-pub use link::{Frame, Friend, Hear, Key, Link, News, Reach};
+pub use link::{Frame, Friend, Hear, Key, Link, News, Outbox, Reach};

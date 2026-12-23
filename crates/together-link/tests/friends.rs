@@ -114,7 +114,7 @@ fn a_friend_is_seen_at_once() {
     for n in 0..90u32 {
         let t = Instant::now();
         for p in e.encode(&ready[n as usize % 16], n == 0).unwrap() {
-            a.link.send(Frame {
+            a.link.outbox().send(Frame {
                 whole: p.whole,
                 meta: n.to_le_bytes().to_vec(),
                 data: p.data,
@@ -134,7 +134,7 @@ fn a_friend_is_seen_at_once() {
         "compress, send, show: {:?}, at most {:?}",
         times[45], times[89]
     );
-    a.link.dark();
+    a.link.outbox().dark();
     b.wait("dark", |n| (n == News::Dark).then_some(()));
 }
 
@@ -174,7 +174,7 @@ fn friends_meet_over_the_internet() {
     let mut times = Vec::new();
     for n in 0..60u32 {
         let t = Instant::now();
-        a.link.send(Frame {
+        a.link.outbox().send(Frame {
             whole: true,
             meta: n.to_le_bytes().to_vec(),
             data: vec![n as u8; 12_000],

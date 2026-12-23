@@ -369,3 +369,11 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
    of your accepting any such warranty or additional liability.
 
 END OF TERMS AND CONDITIONS
+
+------------------------------------------------------------------------
+iroh 1.7 (connection between friends), noq, rustls, tokio and the libraries
+they use, https://github.com/n0-computer/iroh
+Licensed under the Apache License 2.0 or the MIT license; ring under
+ISC-style and OpenSSL licenses, webpki roots under CDLA-Permissive-2.0.
+H.264 is encoded and decoded by Windows and the graphics driver.
+------------------------------------------------------------------------

@@ -6,8 +6,10 @@
 //! for a call it is woken by window events. While cards are shown it looks at the layout of the
 //! call every two seconds; faces are searched only for people who wear a mask.
 
+mod friend;
 mod own;
 
+pub use friend::{Dress, LinkPrefs, FRIEND};
 pub use own::ME;
 
 use crate::awake;
@@ -32,6 +34,7 @@ use together_capture::{
 };
 use together_core::{ContentSize, RegionRect, Shape, SourceState};
 use together_detect::{CameraFinder, FrameRef, Head, HeadTracker, MeshNet};
+use together_link::{News, Reach};
 use together_overlay::{
     CardBounds, CardConfig, CardHandle, CardLook, Costume, Decor, FpsCap, FrameInput, FrameSlot,
     HeadPose, Hold, Light, OverlayError, OverlayEvent, OverlayHost, HOLDS,
@@ -100,6 +103,10 @@ pub struct OwnCamera {
 pub struct Prefs {
     /// The user wants Together to use the own camera.
     pub own: Option<OwnCamera>,
+    /// The connection with the friend; `None`: there is none.
+    pub link: Option<LinkPrefs>,
+    /// What the user wears, for the friend.
+    pub dress: Dress,
     /// 15, 30 or 60.
     pub fps: u32,
     pub look: CardLook,
@@ -156,6 +163,14 @@ pub enum Cmd {
     OwnFrame,
     /// The own camera with this number stopped.
     OwnFault(u64, WebcamFault),
+    /// Ask for a code that brings a friend here.
+    Invite,
+    /// The code of a friend.
+    Join(String),
+    Forget,
+    Link(News),
+    /// The picture of the friend that is on the way to the card.
+    FriendFrame(Dress, Option<HeadPose>, Instant),
     /// Behave as if the graphics card was reset: also what the tests use.
     LoseGraphics,
     Quit,
@@ -180,6 +195,8 @@ pub enum Update {
     Sleepy(bool),
     /// Why the own camera gives no picture; `None`: it does, or nobody watches it.
     Own(Option<WebcamFault>),
+    /// About the friend.
+    Link(News),
 }
 
 pub type Sink = Box<dyn Fn(Update) + Send>;
@@ -202,6 +219,8 @@ pub struct World {
     pub wake: Box<dyn Fn(isize, bool) -> bool + Send>,
     /// Opens the own camera.
     pub camera: OpenCamera,
+    /// Where the friend is looked for.
+    pub reach: Reach,
     /// Builds the face engine once somebody wears a mask.
     pub masks: Box<dyn Fn() -> MeshNet + Send>,
 }
@@ -214,6 +233,7 @@ impl World {
             sleeps: Box::new(awake::sleeps),
             wake: Box::new(awake::wake),
             camera: Box::new(Webcam::start),
+            reach: Reach::Internet,
             masks: Box::new(MeshNet::new),
         }
     }
@@ -250,6 +270,7 @@ impl Pilot {
             sleeps: Box::new(|_| false),
             wake: Box::new(|_, _| false),
             camera: Box::new(Webcam::start),
+            reach: Reach::Internet,
             masks: Box::new(MeshNet::new),
         };
         Self::with(prefs, sink, world, watch)
@@ -424,6 +445,7 @@ struct Worker {
     sleepy: bool,
     woken: Option<Instant>,
     own: own::Own,
+    buddy: friend::Buddy,
     own_at: Option<Instant>,
 }
 
@@ -490,6 +512,7 @@ impl Worker {
             sleepy: false,
             woken: None,
             own: own::Own::default(),
+            buddy: friend::Buddy::default(),
             own_at: Some(now),
         }
     }
@@ -534,6 +557,10 @@ impl Worker {
             let now = Instant::now();
             if self.own_at.is_some_and(|t| t <= now) {
                 self.own_tick();
+                self.friend_tick();
+                if self.buddy.known() {
+                    self.own_at.get_or_insert(now + own::ASK);
+                }
             }
             if self.look_at.is_some_and(|t| t <= now) {
                 self.look_at = None;
@@ -586,7 +613,8 @@ impl Worker {
                 self.on = false;
                 self.search = false;
                 self.own.ask(false);
-                self.own_at = self.prefs.own.as_ref().map(|_| Instant::now());
+                self.own_at = Some(Instant::now());
+                self.friend_tick();
                 self.picked = None;
                 self.hang_up();
                 self.own_card();
@@ -640,6 +668,11 @@ impl Worker {
             Cmd::Frame => self.faces(),
             Cmd::OwnFrame => self.own_frame(),
             Cmd::OwnFault(id, f) => self.own_fault(id, f),
+            Cmd::Invite => self.friend_do(|l| l.invite()),
+            Cmd::Join(code) => self.friend_do(|l| l.join(&code)),
+            Cmd::Forget => self.friend_do(|l| l.forget()),
+            Cmd::Link(n) => self.friend_news(n),
+            Cmd::FriendFrame(d, h, at) => self.friend_frame(d, h, at),
             Cmd::LoseGraphics => self.restart_graphics(),
             Cmd::Quit => {}
         }
@@ -787,7 +820,9 @@ impl Worker {
     /// The driver was reset or the drawing thread is gone: start over in a moment.
     /// Gives the graphics memory back if nothing is shown.
     fn rest(&mut self) {
-        if self.cards.is_empty() && self.call.is_none() && !self.own.runs() {
+        let friend = self.buddy.is_up() && self.on;
+        if self.cards.is_empty() && self.call.is_none() && !self.own.runs() && !friend {
+            self.friend_dim();
             self.gpu = None;
         }
         if !self.own.wears_mask() && !self.cards.values().any(|c| c.masked) {
@@ -797,9 +832,27 @@ impl Worker {
 
     /// Tells the window which cards there are.
     fn report(&self) {
-        let own = self.own.card().map(|_| ME);
-        let slots = self.cards.keys().copied().chain(own).collect();
+        let extra = self.extras().into_iter().map(|e| e.0);
+        let slots = self.cards.keys().copied().chain(extra).collect();
         (self.sink)(Update::Cards(slots));
+    }
+
+    /// The cards that do not come from the window of the call.
+    fn extras(&self) -> Vec<(usize, RegionRect)> {
+        let own = self.own.card().map(|_| ME);
+        let friend = self.buddy.card().map(|_| FRIEND);
+        let all = own.into_iter().chain(friend);
+        all.map(|s| (s, RegionRect::FULL)).collect()
+    }
+
+    /// The cards changed and the state may be another one.
+    fn state_again(&mut self) {
+        let soon = if self.search {
+            LOOK_SOON
+        } else {
+            Duration::ZERO
+        };
+        self.look_in(soon);
     }
 
     /// The people changed without the call changing.
@@ -810,6 +863,7 @@ impl Worker {
     }
 
     fn restart_graphics(&mut self) {
+        self.friend_dim();
         self.own_close();
         self.hang_up();
         self.gpu = None;
@@ -1000,10 +1054,10 @@ impl Worker {
         }
         if !self.search {
             self.hang_up();
-            return self.set_state(match (self.own.card(), self.own.asked()) {
-                (Some(_), _) => State::Live,
-                (None, true) => State::Looking,
-                (None, false) => State::NoCall,
+            return self.set_state(match (self.extras().is_empty(), self.own.asked()) {
+                (false, _) => State::Live,
+                (true, true) => State::Looking,
+                (true, false) => State::NoCall,
             });
         }
         if self.call.is_none() && !self.dial() {
@@ -1125,6 +1179,9 @@ impl Worker {
         if slot == ME {
             return self.own.aspect().clamp(0.75, 2.4);
         }
+        if slot == FRIEND {
+            return 16.0 / 9.0;
+        }
         let size = self.call.as_ref().map(|c| c.session.content_size());
         size.and_then(|s| region.aspect_on(s))
             .unwrap_or(16.0 / 9.0)
@@ -1159,7 +1216,7 @@ impl Worker {
         }
         if !fresh.is_empty() {
             let mut all = people.clone();
-            all.extend(self.own.card().map(|_| (ME, RegionRect::FULL)));
+            all.extend(self.extras());
             let spots = self.free_spots(&all);
             for (slot, region) in fresh {
                 let state = self.call.as_ref().map(|c| c.session.state());
@@ -1357,6 +1414,11 @@ impl Worker {
             }
             let _ = dress(card, p.outfits.get(*slot));
         }
+        if let Some(c) = self.buddy.card_mut() {
+            let _ = c.handle.set_look(p.look); // what is worn comes from the friend
+            let _ = c.handle.set_fps(fps_cap(p.fps));
+        }
+        self.friend_apply();
         self.own_dress();
         if old.own != p.own {
             self.own_close();
@@ -1375,7 +1437,7 @@ impl Worker {
     /// people whose camera is off now.
     fn resize(&mut self) {
         let area = self.prefs.area;
-        let slots = self.prefs.spots.len().max(ME + 1);
+        let slots = self.prefs.spots.len().max(FRIEND + 1);
         for slot in 0..slots {
             let card = self.card(slot);
             let now = card.and_then(|c| c.handle.bounds());
@@ -1395,7 +1457,7 @@ impl Worker {
     fn arrange(&mut self) {
         self.prefs.spots.clear();
         let mut people: Vec<_> = self.cards.iter().map(|(s, c)| (*s, c.region)).collect();
-        people.extend(self.own.card().map(|_| (ME, RegionRect::FULL)));
+        people.extend(self.extras());
         for (slot, bounds) in self.free_spots(&people) {
             self.put(slot, bounds);
         }
@@ -1403,10 +1465,10 @@ impl Worker {
 
     /// Moves the card of `slot`, if there is one, and remembers the place.
     fn card(&self, slot: usize) -> Option<&Card> {
-        if slot == ME {
-            self.own.card()
-        } else {
-            self.cards.get(&slot)
+        match slot {
+            ME => self.own.card(),
+            FRIEND => self.buddy.card(),
+            _ => self.cards.get(&slot),
         }
     }
 
@@ -1429,7 +1491,7 @@ impl Worker {
     fn overlay_event(&mut self, ev: OverlayEvent) {
         match ev {
             OverlayEvent::Moved { card, bounds } => {
-                let slots = self.cards.keys().copied().chain([ME]);
+                let slots = self.cards.keys().copied().chain([ME, FRIEND]);
                 let mut slots = slots.collect::<Vec<_>>().into_iter();
                 let of = |s: &usize| self.card(*s).is_some_and(|c| c.handle.id() == card);
                 if let Some(slot) = slots.find(of) {

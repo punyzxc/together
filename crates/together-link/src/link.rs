@@ -144,6 +144,7 @@ enum Do {
     Forget,
     Send(Frame),
     Dark,
+    AskWhole,
     Stop,
 }
 
@@ -184,6 +185,11 @@ impl Link {
         })
     }
 
+    /// Is there a code in this text?
+    pub fn is_code(text: &str) -> bool {
+        uncode(text).is_some()
+    }
+
     /// Asks for a code; an older one stops working.
     pub fn invite(&self) {
         let _ = self.tx.send(Do::Invite);
@@ -197,13 +203,29 @@ impl Link {
         let _ = self.tx.send(Do::Forget);
     }
 
+    /// For the thread that makes the pictures.
+    pub fn outbox(&self) -> Outbox {
+        Outbox(self.tx.clone())
+    }
+}
+
+/// What goes to the friend. Without a connection it goes nowhere.
+#[derive(Clone)]
+pub struct Outbox(UnboundedSender<Do>);
+
+impl Outbox {
     pub fn send(&self, f: Frame) {
-        let _ = self.tx.send(Do::Send(f));
+        let _ = self.0.send(Do::Send(f));
     }
 
     /// The camera was turned off.
     pub fn dark(&self) {
-        let _ = self.tx.send(Do::Dark);
+        let _ = self.0.send(Do::Dark);
+    }
+
+    /// The next picture of the friend shall be a whole one.
+    pub fn ask_whole(&self) {
+        let _ = self.0.send(Do::AskWhole);
     }
 }
 
@@ -323,6 +345,11 @@ async fn live(
                         l.tell(DARK);
                     }
                 }
+                Some(Do::AskWhole) => {
+                    if let Some(l) = &line {
+                        l.tell(WHOLE);
+                    }
+                }
             },
             n = net.recv() => match n {
                 None => break,
@@ -383,22 +410,43 @@ fn call(ep: &Endpoint, f: Friend, ticket: Option<Ticket>, tx: UnboundedSender<Ne
     let Some(id) = f.id() else { return };
     let ep = ep.clone();
     tokio::spawn(async move {
-        let meet = async {
-            let c = ep.connect(EndpointAddr::new(id), ALPN).await.ok()?;
-            let (mut send, mut recv) = c.open_bi().await.ok()?;
-            let mut hello = vec![VERSION, u8::from(ticket.is_some())];
-            hello.extend(ticket.unwrap_or_default());
-            send.write_all(&hello).await.ok()?;
-            send.finish().ok()?;
-            let yes = recv.read_to_end(1).await.ok()?;
-            (yes == [VERSION]).then_some(c)
-        };
-        let news = match tokio::time::timeout(Duration::from_secs(20), meet).await {
-            Ok(Some(c)) => Net::Friend(c, ticket.is_some()),
-            _ => Net::Closed,
-        };
-        let _ = tx.send(news);
+        // The friend may have made the code a moment ago: it takes some seconds until others can
+        // find a computer that is new on the network.
+        let tries = if ticket.is_some() { 8 } else { 1 };
+        for n in 1..=tries {
+            let news =
+                match tokio::time::timeout(Duration::from_secs(20), once(&ep, id, ticket)).await {
+                    Ok(Ok(c)) => Net::Friend(c, ticket.is_some()),
+                    Ok(Err(false)) if n < tries => {
+                        tokio::time::sleep(Duration::from_secs(3)).await;
+                        continue;
+                    }
+                    _ => Net::Closed,
+                };
+            let _ = tx.send(news);
+            return;
+        }
     });
+}
+
+/// One call. `Err(true)`: somebody was there and said no.
+async fn once(ep: &Endpoint, id: EndpointId, ticket: Option<Ticket>) -> Result<Connection, bool> {
+    let c = ep
+        .connect(EndpointAddr::new(id), ALPN)
+        .await
+        .map_err(|_| false)?;
+    let ask = async {
+        let (mut send, mut recv) = c.open_bi().await.ok()?;
+        let mut hello = vec![VERSION, u8::from(ticket.is_some())];
+        hello.extend(ticket.unwrap_or_default());
+        send.write_all(&hello).await.ok()?;
+        send.finish().ok()?;
+        recv.read_to_end(1).await.ok()
+    };
+    match ask.await {
+        Some(yes) if yes == [VERSION] => Ok(c),
+        _ => Err(true),
+    }
 }
 
 /// Opens for a friend or for the holder of the ticket. True: it was the ticket.
