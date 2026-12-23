@@ -342,6 +342,7 @@ pub fn print_window(hwnd: HWND, w: u32, h: u32) -> Option<Readback> {
             if PrintWindow(hwnd, mem, PRINT_WINDOW_FLAGS(2)).as_bool() {
                 let n = (w * h * 4) as usize;
                 out = Some(Readback {
+                    margin: [0; 4],
                     width: w,
                     height: h,
                     bgra: std::slice::from_raw_parts(bits.cast::<u8>(), n).to_vec(),

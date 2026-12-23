@@ -5,10 +5,13 @@
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use together::engine::{CardSpec, Engine};
+use together_capture::GpuDevice;
 use together_core::RegionRect;
-use windows::core::w;
+use windows::core::{w, Interface};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
+use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -21,30 +24,6 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
     match msg {
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_ERASEBKGND => LRESULT(1),
-        WM_TIMER => {
-            // SAFETY: repaint our own window.
-            unsafe {
-                let _ = InvalidateRect(Some(hwnd), None, false);
-            }
-            LRESULT(0)
-        }
-        WM_PAINT => {
-            // SAFETY: standard paint cycle on our own window; the colour changes every tick.
-            unsafe {
-                let mut ps = PAINTSTRUCT::default();
-                let dc = BeginPaint(hwnd, &mut ps);
-                let t = (GetTickCount() / 30) as u8;
-                let brush = CreateSolidBrush(windows::Win32::Foundation::COLORREF(
-                    u32::from(t) | (u32::from(255 - t) << 8) | (0x40 << 16),
-                ));
-                let mut r = RECT::default();
-                let _ = GetClientRect(hwnd, &mut r);
-                FillRect(dc, &r, brush);
-                let _ = DeleteObject(brush.into());
-                let _ = EndPaint(hwnd, &ps);
-            }
-            LRESULT(0)
-        }
         WM_DESTROY => {
             // SAFETY: ends this thread's message loop.
             unsafe { PostQuitMessage(0) };
@@ -55,9 +34,56 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
     }
 }
 
-#[link(name = "kernel32")]
-extern "system" {
-    fn GetTickCount() -> u32;
+/// Presents one solid frame of the test window; the colour changes every time. A swap chain,
+/// because DWM clips GDI drawing outside the desktop away: such a window never changes.
+struct Painter {
+    gpu: GpuDevice,
+    chain: IDXGISwapChain1,
+    n: u32,
+}
+
+impl Painter {
+    fn new(hwnd: HWND) -> Painter {
+        let gpu = GpuDevice::new().expect("device");
+        let desc = DXGI_SWAP_CHAIN_DESC1 {
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+            BufferCount: 2,
+            SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
+            ..Default::default()
+        };
+        // SAFETY: a live window of this thread and a valid descriptor.
+        let chain = unsafe {
+            let dxgi: IDXGIDevice = gpu.device().cast().expect("dxgi");
+            let factory: IDXGIFactory2 = dxgi.GetAdapter().unwrap().GetParent().unwrap();
+            factory
+                .CreateSwapChainForHwnd(gpu.device(), hwnd, &desc, None, None)
+                .expect("swap chain")
+        };
+        Painter { gpu, chain, n: 0 }
+    }
+
+    fn paint(&mut self) {
+        self.n += 1;
+        let v = (self.n % 60) as f32 / 60.0;
+        // SAFETY: the swap chain and its back buffer belong to `gpu`.
+        unsafe {
+            let back: ID3D11Texture2D = self.chain.GetBuffer(0).expect("buffer");
+            let mut rtv = None;
+            self.gpu
+                .device()
+                .CreateRenderTargetView(&back, None, Some(&mut rtv))
+                .expect("view");
+            self.gpu
+                .context()
+                .ClearRenderTargetView(&rtv.expect("view"), &[v, 1.0 - v, 0.25, 1.0]);
+            let _ = self.chain.Present(0, DXGI_PRESENT(0));
+        }
+    }
 }
 
 /// An own window, off-screen, no-activate. Closed on drop.
@@ -109,10 +135,15 @@ impl TestSource {
                     return;
                 }
                 let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                let mut painter = Painter::new(hwnd);
+                painter.paint();
                 SetTimer(Some(hwnd), 1, 33, None);
                 let _ = tx.send(hwnd.0 as isize);
                 let mut msg = MSG::default();
                 while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                    if msg.message == WM_TIMER {
+                        painter.paint();
+                    }
                     let _ = DispatchMessageW(&msg);
                 }
             }
@@ -222,16 +253,18 @@ fn two_cards_receive_frames_then_stop_releases_everything() {
         "cards did not receive a first frame: {:?}",
         engine.card_presented()
     );
+    // The source draws about 30 times a second; a card must follow it, not show a frame or two.
     let first = engine.card_presented();
+    std::thread::sleep(Duration::from_secs(2));
+    let shown: Vec<u64> = engine
+        .card_presented()
+        .iter()
+        .zip(&first)
+        .map(|(n, f)| n - f)
+        .collect();
     assert!(
-        wait_until(Duration::from_secs(5), || engine
-            .card_presented()
-            .iter()
-            .zip(&first)
-            .all(|(n, f)| n > f)),
-        "cards stopped updating: {:?} vs {:?}",
-        engine.card_presented(),
-        first
+        shown.iter().all(|n| *n >= 30),
+        "cards are not live: {shown:?} frames in 2 s"
     );
 
     // Stop: capture dropped, card windows destroyed, nothing left running.
