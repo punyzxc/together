@@ -166,14 +166,27 @@ impl Pilot {
         Self::with(prefs, sink, Box::new(enumerate), true, None)
     }
 
-    /// For tests: `finder` replaces the search for windows.
+    /// For tests: `finder` replaces the search for windows, which may be anywhere.
     pub fn with_finder(
         prefs: Prefs,
         sink: Sink,
         finder: Finder,
         watch: bool,
     ) -> std::io::Result<Pilot> {
-        Self::with(prefs, sink, finder, watch, None)
+        // The windows of the tests are outside the desktop: a screen that reaches there.
+        let everywhere = RECT {
+            left: -100_000,
+            top: -100_000,
+            right: 100_000,
+            bottom: 100_000,
+        };
+        Self::with(
+            prefs,
+            sink,
+            finder,
+            watch,
+            Some(Box::new(move || vec![everywhere])),
+        )
     }
 
     /// For tests: `screens` replaces the monitors.
