@@ -10,6 +10,7 @@ use crate::CardLook;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::fmt;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
@@ -1508,7 +1509,13 @@ fn overlay_main(
                 quit: false,
             }));
             OVERLAY.with(|o| *o.borrow_mut() = Some(ov.clone()));
-            run(&ov, &wake);
+            // Should drawing ever fail badly, the owner builds everything anew, as after a reset
+            // of the graphics card, instead of the program ending.
+            let drawing = AssertUnwindSafe(|| run(&ov, &wake));
+            if catch_unwind(drawing).is_err() {
+                let sink = AssertUnwindSafe(|| ov.borrow().events.emit(OverlayEvent::DeviceLost));
+                let _ = catch_unwind(sink);
+            }
             OVERLAY.with(|o| *o.borrow_mut() = None);
             let mut ov = ov.borrow_mut();
             let ids: Vec<u64> = ov.cards.keys().copied().collect();

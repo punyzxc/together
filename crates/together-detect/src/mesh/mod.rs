@@ -131,6 +131,22 @@ mod tests {
     }
 
     #[test]
+    fn running_needs_no_more_memory() {
+        let mut net = MeshNet::new();
+        let p = picture();
+        let look = |net: &mut MeshNet| {
+            let flat: Vec<[f32; 2]> = net.points(&p).0.iter().map(|p| [p[0], p[1]]).collect();
+            net.expression(&flat);
+            net.landmarks.memory() + net.expressions.memory()
+        };
+        let first = look(&mut net);
+        assert!(first < 14_000_000, "{first} bytes");
+        for _ in 0..30 {
+            assert_eq!(look(&mut net), first);
+        }
+    }
+
+    #[test]
     fn an_old_processor_gets_the_same_result() {
         let want = reference();
         let mut net = MeshNet::new();

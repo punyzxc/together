@@ -22,7 +22,8 @@
 | [#184](https://github.com/punyzxc/together/pull/184) | #183 | не оставлять чужие окна поверх всех |
 | [#186](https://github.com/punyzxc/together/pull/186) | #185 | Discord не засыпает под фильмом |
 | [#187](https://github.com/punyzxc/together/pull/187) | #182 | 3D-маски |
-| ветка задачи [#188](https://github.com/punyzxc/together/issues/188) | #188 | стартовый экран без персонажей, проверка на утечки |
+| [#190](https://github.com/punyzxc/together/pull/190) | #188 | стартовый экран без персонажей |
+| ветка задачи [#189](https://github.com/punyzxc/together/issues/189) | #189 | без утечек, подъём после сбоя |
 
 ## Решения
 - 2026-12-23. Сначала работа без помощи человека, потом вид. Окно простое и маленькое.

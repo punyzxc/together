@@ -1,6 +1,7 @@
 use crate::content_state::{ContentMonitor, ContentState, FreezeState};
 use crate::device::GpuDevice;
 use crate::error::{CaptureError, Result};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -481,7 +482,13 @@ impl CaptureSession {
         let worker_inner = inner.clone();
         let worker = std::thread::Builder::new()
             .name("together-capture".into())
-            .spawn(move || worker_main(worker_inner, cmd_rx, ready_tx))
+            .spawn(move || {
+                let inner = worker_inner.clone();
+                let work = AssertUnwindSafe(|| worker_main(worker_inner, cmd_rx, ready_tx));
+                if catch_unwind(work).is_err() {
+                    inner.set_state(SourceState::Lost); // the owner starts a new capture
+                }
+            })
             .map_err(|_| CaptureError::WorkerGone)?;
         match ready_rx.recv() {
             Ok(Ok(())) => {}

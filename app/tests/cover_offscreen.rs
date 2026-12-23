@@ -77,6 +77,7 @@ fn world(call: &Arc<AtomicIsize>, sleeps: bool, wakes: &Arc<Wakes>) -> World {
             wakes.0[usize::from(asked)].fetch_add(1, Ordering::SeqCst);
             true
         }),
+        masks: Box::new(together_detect::MeshNet::new),
     }
 }
 

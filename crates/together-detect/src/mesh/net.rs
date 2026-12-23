@@ -10,6 +10,12 @@ struct Value {
     ints: Vec<i32>,
 }
 
+impl Value {
+    fn len(&self) -> usize {
+        self.shape.iter().product()
+    }
+}
+
 enum Op {
     Conv {
         weights: Vec<f32>,
@@ -111,9 +117,10 @@ pub struct Net {
     steps: Vec<Step>,
     input: usize,
     outputs: Vec<usize>,
-    /// Computed values and buffers free for the next one.
-    data: Vec<Vec<f32>>,
-    spare: Vec<Vec<f32>>,
+    /// Computed values share buffers; who gets which is decided once, when the network is
+    /// loaded, so running it never needs more memory.
+    buffers: Vec<Vec<f32>>,
+    buffer_of: Vec<usize>,
     scratch: Vec<f32>,
     fast: bool,
 }
@@ -307,13 +314,14 @@ impl Net {
                 steps[n].done.push(i);
             }
         }
+        let (sizes, buffer_of) = share_buffers(&values, &steps, graph.ints(1)[0] as usize);
         Net {
-            data: values.iter().map(|_| Vec::new()).collect(),
+            buffers: sizes.into_iter().map(|n| vec![0.0; n]).collect(),
+            buffer_of,
             input: graph.ints(1)[0] as usize,
             values,
             steps,
             outputs,
-            spare: Vec::new(),
             scratch: Vec::new(),
             fast: kernels::fast(),
         }
@@ -321,21 +329,19 @@ impl Net {
 
     /// Computes the outputs for `input`.
     pub fn run(&mut self, input: &[f32]) {
-        self.data[self.input].clear();
-        self.data[self.input].extend_from_slice(input);
+        self.buffers[self.buffer_of[self.input]][..input.len()].copy_from_slice(input);
         for s in &self.steps {
-            let len = self.values[s.output].shape.iter().product();
-            // The smallest free buffer that is large enough.
-            let fit = (0..self.spare.len())
-                .filter(|&i| self.spare[i].capacity() >= len)
-                .min_by_key(|&i| self.spare[i].capacity());
-            let mut y = fit.map_or_else(Vec::new, |i| self.spare.swap_remove(i));
-            y.resize(len, 0.0);
+            let own = self.buffer_of[s.output];
+            // Taken out while it is written; no input of this step lives in it.
+            let mut buffer = std::mem::take(&mut self.buffers[own]);
+            let y = &mut buffer[..self.values[s.output].len()];
             let get = |i: usize| {
                 let id = s.inputs[i];
                 let v = &self.values[id];
                 (
-                    v.fixed.as_deref().unwrap_or(&self.data[id]),
+                    v.fixed
+                        .as_deref()
+                        .unwrap_or_else(|| &self.buffers[self.buffer_of[id]][..v.len()]),
                     v.shape.as_slice(),
                 )
             };
@@ -353,11 +359,11 @@ impl Net {
                         (x, from),
                         weights,
                         bias,
-                        (&mut y, to),
+                        (y, to),
                         *window,
                         &mut self.scratch,
                     );
-                    relu.apply(&mut y);
+                    relu.apply(y);
                 }
                 Op::Depthwise {
                     weights,
@@ -381,16 +387,16 @@ impl Net {
                         let step = window.stride.1 * c;
                         kernels::depthwise(self.fast, &self.scratch, weights, bias, y, &taps, step);
                     }
-                    relu.apply(&mut y);
+                    relu.apply(y);
                 }
                 Op::MaxPool(window) => {
                     let (x, from) = get(0);
-                    max_pool(x, from, &mut y, to, *window);
+                    max_pool(x, from, y, to, *window);
                 }
                 Op::Prelu(alpha) => {
                     let (x, from) = get(0);
                     assert_eq!(alpha.len(), from[from.len() - 1]);
-                    kernels::prelu(self.fast, x, alpha, &mut y);
+                    kernels::prelu(self.fast, x, alpha, y);
                 }
                 Op::Pad(p) => {
                     let (x, from) = get(0);
@@ -407,9 +413,9 @@ impl Net {
                 Op::Two(pair, relu) => {
                     let ((a, sa), (b, sb)) = (get(0), get(1));
                     if sa == sb && matches!(pair, Pair::Add) {
-                        kernels::add(self.fast, a, b, &mut y);
+                        kernels::add(self.fast, a, b, y);
                     } else if sa == sb {
-                        pair.each(&mut y, a, b);
+                        pair.each(y, a, b);
                     } else {
                         // Row by row; a side with one element in the last axis is repeated.
                         // A single number has no axes at all.
@@ -436,7 +442,7 @@ impl Net {
                             pair.each(&mut y[i * n..][..n], &same[0], &same[1]);
                         });
                     }
-                    relu.apply(&mut y);
+                    relu.apply(y);
                 }
                 Op::One(f) => {
                     let (x, _) = get(0);
@@ -497,20 +503,14 @@ impl Net {
                 }
                 Op::Same => y.copy_from_slice(get(0).0),
             }
-            let old = std::mem::replace(&mut self.data[s.output], y);
-            if old.capacity() > 0 {
-                self.spare.push(old);
-            }
-            for &i in &s.done {
-                let free = std::mem::take(&mut self.data[i]);
-                self.spare.push(free);
-            }
+            self.buffers[own] = buffer;
         }
     }
 
     /// Output `n` of the last run.
     pub fn output(&self, n: usize) -> &[f32] {
-        &self.data[self.outputs[n]]
+        let id = self.outputs[n];
+        &self.buffers[self.buffer_of[id]][..self.values[id].len()]
     }
 
     /// Without the wide registers, as on an old processor.
@@ -522,13 +522,44 @@ impl Net {
     /// Bytes held for weights and buffers.
     #[cfg(test)]
     pub fn memory(&self) -> usize {
-        let buffers = self.data.iter().chain(&self.spare).map(Vec::capacity);
+        let buffers = self.buffers.iter().map(Vec::capacity);
         let weights = self.steps.iter().map(|s| match &s.op {
             Op::Conv { weights, .. } | Op::Depthwise { weights, .. } => weights.len(),
             _ => 0,
         });
         (buffers.sum::<usize>() + weights.sum::<usize>() + self.scratch.capacity()) * 4
     }
+}
+
+/// Sizes of the buffers, and the buffer of every value. A buffer is used again once nobody
+/// needs what is in it.
+fn share_buffers(values: &[Value], steps: &[Step], input: usize) -> (Vec<usize>, Vec<usize>) {
+    let mut sizes = vec![values[input].len()];
+    let mut buffer_of = vec![0; values.len()];
+    let mut free: Vec<usize> = Vec::new();
+    // Inputs that only hold sizes or axes are never computed and have no buffer.
+    let mut computed = vec![false; values.len()];
+    for s in steps {
+        let len = values[s.output].len();
+        // The smallest that is large enough, else the largest, which grows.
+        let best = (0..free.len()).min_by_key(|&i| {
+            let size = sizes[free[i]];
+            (size < len, size.abs_diff(len))
+        });
+        let b = best.map_or_else(
+            || {
+                sizes.push(0);
+                sizes.len() - 1
+            },
+            |i| free.swap_remove(i),
+        );
+        sizes[b] = sizes[b].max(len);
+        buffer_of[s.output] = b;
+        computed[s.output] = true;
+        let done = s.done.iter().filter(|&&i| computed[i]);
+        free.extend(done.map(|&i| buffer_of[i]));
+    }
+    (sizes, buffer_of)
 }
 
 /// Place in a flat array.

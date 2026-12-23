@@ -5,6 +5,7 @@
 mod call;
 
 use call::*;
+use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -15,7 +16,34 @@ use together::spots::{Area, Arrange};
 use together_system::settings::Shape;
 use windows::Win32::Foundation::FILETIME;
 use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};
-use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, GetProcessHandleCount, GetProcessTimes,
+};
+
+/// Counts the bytes the program itself holds, apart from Windows and the graphics driver.
+struct Counted;
+static HELD: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+// SAFETY: passes everything on to the system allocator.
+unsafe impl GlobalAlloc for Counted {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        HELD.fetch_add(l.size() as i64, Ordering::Relaxed);
+        // SAFETY: as promised by the caller.
+        unsafe { System.alloc(l) }
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        HELD.fetch_sub(l.size() as i64, Ordering::Relaxed);
+        // SAFETY: as promised by the caller.
+        unsafe { System.dealloc(p, l) }
+    }
+}
+
+#[global_allocator]
+static ALL: Counted = Counted;
+
+fn held() -> f64 {
+    HELD.load(Ordering::Relaxed) as f64 / 1e6
+}
 
 fn cpu_ms() -> f64 {
     let mut t = [FILETIME::default(); 4];
@@ -44,7 +72,13 @@ fn measure(what: &str, secs: u64) -> (f64, f64) {
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get()) as f64;
     let cpu = (cpu_ms() - c) / t.elapsed().as_secs_f64() / 10.0 / cores;
     let mem = memory();
-    println!("{what:<34} cpu {cpu:>5.2} %   private memory {mem:>6.1} MB");
+    let mut handles = 0;
+    // SAFETY: valid out pointer, pseudo handle of this process.
+    let _ = unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut handles) };
+    println!(
+        "{what:<30} cpu {cpu:>5.2} %  private memory {mem:>6.1} MB, own {:>5.2} MB, handles {handles}",
+        held()
+    );
     (cpu, mem)
 }
 
@@ -103,13 +137,19 @@ fn a_long_call_stays_cheap() {
     let (_, first) = measure("two cards, bows and cat masks", 10);
 
     let end = Instant::now() + Duration::from_secs(soak);
-    let mut last = first;
+    let (mut last, own) = (first, held());
     while Instant::now() < end {
         last = measure("still running", 20).1;
         let s = seen.lock().unwrap();
         assert!(s.state == State::Live && s.cards == 2, "the call was lost");
     }
-    assert!(last < first + 15.0, "memory grew from {first} to {last} MB");
+    // The graphics driver takes its stock in steps; what the program holds must not grow.
+    assert!(
+        held() < own + 3.0,
+        "the program grew from {own} to {} MB",
+        held()
+    );
+    assert!(last < first + 40.0, "memory grew from {first} to {last} MB");
 
     pilot.send(Cmd::Stop);
     wait("stopped", &seen, 3, |s| s.cards == 0);

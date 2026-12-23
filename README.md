@@ -38,8 +38,9 @@ Together смотрит только на окно звонка и только 
 | Окно закрыто, программа ждёт звонка | 0 % процессора, 38–49 МБ памяти (своей около 9 МБ, остальное библиотеки Windows) |
 | Две карточки по 30 кадров в секунду | добавляют 0,1–0,3 % процессора и 34 МБ |
 | Два человека в 3D-масках | добавляют до 4 % процессора и около 100 МБ, видеокарта занята меньше чем на 1 % мощности |
-| Пять минут звонка с масками | память не выросла |
-| Размер программы | 14 МБ, один файл |
+| Десять минут звонка с масками | собственная память программы не выросла |
+| Сбой внутри программы | карточки сами возвращаются за 1–3 секунды |
+| Размер программы | 21 МБ, один файл |
 
 Процент считается от всего процессора. Замеры сделаны на одном компьютере с имитацией звонка 1280 × 720; повторить: `cargo test --release -p together --test load -- --ignored --nocapture`. Процессор в простое работает на пониженной частоте, поэтому доли скорее завышены.
 
@@ -108,8 +109,9 @@ Press "Show the cameras" once. Together finds the Discord window, finds the peop
 | Window closed, waiting for a call | 0 % CPU, 38–49 MB of memory (about 9 MB its own, the rest is Windows libraries) |
 | Two cards at 30 fps | add 0.1–0.3 % CPU and 34 MB |
 | Two people in 3D masks | add up to 4 % CPU and about 100 MB, less than 1 % of the graphics card |
-| Five minutes with masks | no memory growth |
-| Program size | 14 MB, one file |
+| Ten minutes with masks | no growth of the program's own memory |
+| A failure inside the program | the cards are back by themselves in 1–3 seconds |
+| Program size | 21 MB, one file |
 
 Percent of the whole CPU, one computer, a simulated 1280 × 720 call. The processor was idling at a low clock, so the shares are rather too high.
 

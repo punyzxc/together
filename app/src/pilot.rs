@@ -12,6 +12,7 @@ use crate::light::LightMeter;
 use crate::people::{People, MAX_PEOPLE};
 use crate::spots::{self, Area, Arrange};
 use std::collections::BTreeMap;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -44,6 +45,10 @@ const FIRST_FRAME: Duration = Duration::from_secs(2);
 const LOOK_RARE: Duration = Duration::from_secs(15);
 /// How soon after a window change the call window is checked for being covered.
 const COVER_SOON: Duration = Duration::from_millis(150);
+/// How long the masks rest after a failure in the face engine.
+const MASKS_REST: Duration = Duration::from_secs(60);
+/// Failures of the worker further apart than this have nothing to do with each other.
+const FALLS_APART: Duration = Duration::from_secs(120);
 /// Discord is restarted without a question at most this often.
 const WAKE_AGAIN: Duration = Duration::from_secs(600);
 /// Restart after a graphics failure.
@@ -165,6 +170,8 @@ pub struct World {
     /// Restarts the application of this window so that it stays awake. The flag says whether
     /// the user asked for it now; false if nothing was done.
     pub wake: Box<dyn Fn(isize, bool) -> bool + Send>,
+    /// Builds the face engine once somebody wears a mask.
+    pub masks: Box<dyn Fn() -> MeshNet + Send>,
 }
 
 impl World {
@@ -174,6 +181,7 @@ impl World {
             screens: Box::new(cover::screens),
             sleeps: Box::new(awake::sleeps),
             wake: Box::new(awake::wake),
+            masks: Box::new(MeshNet::new),
         }
     }
 }
@@ -208,6 +216,7 @@ impl Pilot {
             screens: Box::new(move || vec![everywhere]),
             sleeps: Box::new(|_| false),
             wake: Box::new(|_, _| false),
+            masks: Box::new(MeshNet::new),
         };
         Self::with(prefs, sink, world, watch)
     }
@@ -226,7 +235,20 @@ impl Pilot {
                 let _ = unsafe {
                     th::SetThreadPriority(th::GetCurrentThread(), th::THREAD_PRIORITY_BELOW_NORMAL)
                 };
-                Worker::new(prefs, sink, world, watch, tx2).run(&rx)
+                let mut worker = Worker::new(prefs, sink, world, watch, tx2);
+                let mut falls = 0;
+                loop {
+                    let since = Instant::now();
+                    if catch_unwind(AssertUnwindSafe(|| worker.run(&rx))).is_ok() {
+                        break;
+                    }
+                    falls = if since.elapsed() > FALLS_APART {
+                        1
+                    } else {
+                        falls + 1
+                    };
+                    worker = worker.up_again(pause_after(falls));
+                }
             })?;
         Ok(Pilot {
             tx,
@@ -250,6 +272,12 @@ fn keep_com_loaded() {
         // SAFETY: no preconditions; the cookie is dropped on purpose, the usage never ends.
         let _ = unsafe { windows::Win32::System::Com::CoIncrementMTAUsage() };
     });
+}
+
+/// One second after the first failure, then longer and longer: a failure that comes back at
+/// once must not keep the computer busy.
+fn pause_after(falls: u32) -> Duration {
+    Duration::from_secs(1 << falls.saturating_sub(1).min(5))
 }
 
 impl Drop for Pilot {
@@ -391,7 +419,30 @@ impl Worker {
         }
     }
 
-    fn run(mut self, rx: &Receiver<Cmd>) {
+    /// A new worker after this one fell over, with everything the user had chosen. What was
+    /// built for the call may be half done, so all of it goes and is made again.
+    fn up_again(mut self, pause: Duration) -> Worker {
+        let _ = catch_unwind(AssertUnwindSafe(|| self.hang_up()));
+        let mut w = Worker::new(self.prefs, self.sink, self.world, self.watch, self.tx);
+        w.next_id = self.next_id; // late news from the old capture must not fit the new one
+        w.state = self.state;
+        w.picked = self.picked;
+        w.fixed = self.fixed;
+        w.woken = self.woken;
+        w.on = self.on;
+        if w.on {
+            let _ = catch_unwind(AssertUnwindSafe(|| {
+                if w.watch {
+                    w.start_watcher();
+                }
+                w.set_state(State::Failed);
+            }));
+            w.look_in(pause);
+        }
+        w
+    }
+
+    fn run(&mut self, rx: &Receiver<Cmd>) {
         loop {
             let due = [self.look_at, self.face_at].into_iter().flatten().min();
             let cmd = match due {
@@ -410,7 +461,15 @@ impl Worker {
             }
             if self.face_at.is_some_and(|t| t <= now) {
                 self.face_at = None;
-                self.follow_faces();
+                // Without masks the cards are still what matters: they stay.
+                if catch_unwind(AssertUnwindSafe(|| self.follow_faces())).is_err() {
+                    self.mesh = None;
+                    for c in self.cards.values_mut().filter(|c| c.masked) {
+                        c.pose = None;
+                        let _ = c.handle.set_head(None, Duration::ZERO);
+                    }
+                    self.face_at = Some(Instant::now() + MASKS_REST);
+                }
             }
         }
         self.hang_up();
@@ -666,7 +725,7 @@ impl Worker {
             g.faces.clear();
         }
         self.people.clear();
-        self.cameras.reset();
+        self.cameras = CameraFinder::new(); // gives more than twenty megabytes back
         self.face_at = None;
         self.mesh = None;
         if had {
@@ -1203,7 +1262,7 @@ impl Worker {
             self.mesh = None; // gives the memory back
             return;
         }
-        let net = self.mesh.get_or_insert_with(MeshNet::new);
+        let net = self.mesh.get_or_insert_with(|| (self.world.masks)());
         let begun = Instant::now();
         // Fifteen looks a second (ten in Eco) are enough, as the cards continue the movement in
         // between; while everybody sits still even fewer are.
@@ -1393,6 +1452,12 @@ mod tests {
         assert!(!resembles(&a, &b));
         let nod = [0.9998, 0.02, 0.0, 0.0];
         assert!(!resembles(&a, &HeadPose { turn: nod, ..a }));
+    }
+
+    #[test]
+    fn failures_in_a_row_slow_down() {
+        let secs = [1, 2, 3, 6, 7, 1000].map(|n| pause_after(n).as_secs());
+        assert_eq!(secs, [1, 2, 4, 32, 32, 32]);
     }
 
     #[test]
