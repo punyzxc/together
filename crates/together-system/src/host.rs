@@ -736,7 +736,9 @@ mod tests {
             // Combination owned by something else on this machine: nothing to prove here.
             return;
         }
-        let second = b.register_hotkeys(&hk);
+        let mut second = b.register_hotkeys(&hk);
+        // A Together that runs on this computer may own the spare combination as well.
+        second.retain(|f| f.kind != HotkeyFailureKind::ExitUnavailable);
         assert_eq!(second.len(), 3);
         assert!(second.iter().all(|f| f.kind == HotkeyFailureKind::Taken));
         // Re-registering with defaults releases the old ones.
