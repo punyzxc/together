@@ -1,5 +1,7 @@
 //! The overlay thread: card state, message loop, rendering schedule, commands.
 
+use crate::costume::stage::Shot;
+use crate::costume::{Costume, HeadPose};
 use crate::decor::{self, Decor, FacePose};
 use crate::geom;
 use crate::gfx::{CardSurface, Pipeline, Readback, Scene, Sprite};
@@ -303,6 +305,8 @@ enum Update {
     Frame(Option<Arc<Decor>>),
     Mask(Option<Arc<Decor>>),
     Face(Option<FacePose>),
+    Costume(Option<Arc<Costume>>),
+    Head(Option<HeadPose>, Duration),
     Focus((f32, f32)),
     Fps(FpsCap),
     State(SourceState),
@@ -637,6 +641,17 @@ impl CardHandle {
     }
 
     /// Forces a redraw (e.g. after changing a property while no new frame arrives).
+    /// Things worn on the head (`None` takes them off).
+    pub fn set_costume(&self, costume: Option<Arc<Costume>>) -> Result<()> {
+        self.update(Update::Costume(costume))
+    }
+
+    /// Where the head was `age` ago, or `None` when it is not seen. The movement is continued
+    /// until the next call.
+    pub fn set_head(&self, pose: Option<HeadPose>, age: Duration) -> Result<()> {
+        self.update(Update::Head(pose.filter(HeadPose::is_finite), age))
+    }
+
     pub fn redraw(&self) -> Result<()> {
         self.update(Update::Redraw)
     }
@@ -697,6 +712,11 @@ struct Card {
     pose_target: Option<[f32; 8]>,
     pose: Option<[f32; 8]>,
     mask_alpha: f32,
+    /// The last two places of the head and when they came.
+    head: Option<(HeadPose, Instant)>,
+    head_before: Option<(HeadPose, Instant)>,
+    head_seen: bool,
+    costume_alpha: f32,
 }
 
 impl Card {
@@ -706,13 +726,42 @@ impl Card {
 
     /// A pose ease or mask fade is still running.
     fn animating(&self) -> bool {
-        if self.source != SourceState::Live || !self.has_mask() {
+        if self.source != SourceState::Live {
+            return false;
+        }
+        let target = f32::from(u8::from(self.head_seen));
+        if self.state.costume.borrow().is_some()
+            && self.head.is_some()
+            && self.costume_alpha != target
+        {
+            return true;
+        }
+        if !self.has_mask() {
             return false;
         }
         match self.pose_target {
             Some(t) => self.mask_alpha < 1.0 || self.pose != Some(t),
             None => self.pose.is_some(),
         }
+    }
+
+    /// Fades the costume with the head and says where the head is at `now`.
+    fn step_head(&mut self, dt: f32, now: Instant) -> Option<HeadPose> {
+        let step = dt / MASK_FADE;
+        self.costume_alpha = if self.head_seen {
+            (self.costume_alpha + step).min(1.0)
+        } else {
+            (self.costume_alpha - step).max(0.0)
+        };
+        if self.costume_alpha == 0.0 && !self.head_seen {
+            (self.head, self.head_before) = (None, None);
+        }
+        let (pose, at) = self.head?;
+        let Some((before, then)) = self.head_before.filter(|_| self.head_seen) else {
+            return Some(pose);
+        };
+        let seconds = |a: Instant, b: Instant| a.saturating_duration_since(b).as_secs_f32();
+        Some(pose.ahead(&before, seconds(at, then), seconds(now, at)))
     }
 
     fn step_face(&mut self, dt: f32) {
@@ -867,6 +916,8 @@ impl Card {
             video.1 + margin[1] + margin[3],
         )?;
         self.step_face(dt);
+        let head = self.step_head(dt, now);
+        let mut worn = None;
         let frame = self.frames.get();
         let mut uv = [0.0, 0.0, 1.0, 1.0];
         let mut face = None;
@@ -903,10 +954,28 @@ impl Card {
                 (crop[0] + crop[2]) / tw,
                 (crop[1] + crop[3]) / th,
             ];
+            worn = head.map(|p| {
+                let k = video.1 as f32 / crop[3];
+                let centre = (
+                    (region[0] + p.centre.0 * region[2] - crop[0]) * k,
+                    (region[1] + p.centre.1 * region[3] - crop[1]) * k,
+                );
+                (p, centre, p.scale * region[3] * k)
+            });
             face = self.pose.map(|p| {
                 FacePose::from_array(p).to_video(region, crop, (video.0 as f32, video.1 as f32))
             });
         }
+        let costume = self.state.costume.borrow().clone();
+        let live = self.source == SourceState::Live;
+        let shot = costume.as_deref().zip(worn).filter(|_| live);
+        let shot = shot.map(|(costume, (pose, centre, cm))| Shot {
+            costume,
+            pose,
+            centre: (centre.0 + margin[0] as f32, centre.1 + margin[1] as f32),
+            cm,
+            strength: self.costume_alpha * self.state.look.get().opacity,
+        });
         let (behind, front) = self.sprites(pipe, cache, (video.0 as f32, video.1 as f32), face)?;
         let scene = Scene {
             srv: frame.as_ref().map(|f| &f.srv),
@@ -918,6 +987,7 @@ impl Card {
             state: self.source,
             behind,
             front,
+            costume: shot,
         };
         let img = self
             .surface
@@ -1056,6 +1126,10 @@ impl Overlay {
             pose_target: None,
             pose: None,
             mask_alpha: 0.0,
+            head: None,
+            head_before: None,
+            head_seen: false,
+            costume_alpha: 0.0,
         };
         card.sync_aspect();
         if cfg.visible {
@@ -1087,6 +1161,11 @@ impl Overlay {
             })
             .collect();
         self.sprites.retain(|k, _| used.contains(k));
+        let bare = self
+            .cards
+            .values()
+            .all(|c| c.state.costume.borrow().is_none());
+        self.pipe.sweep_costumes(bare);
     }
 
     fn update(&mut self, id: CardId, u: Update) {
@@ -1125,6 +1204,23 @@ impl Overlay {
                 *c.state.mask.borrow_mut() = d;
                 c.state.sync();
                 sweep = true;
+            }
+            Update::Costume(d) => {
+                *c.state.costume.borrow_mut() = d;
+                c.state.sync();
+                sweep = true;
+            }
+            // Drawn with the next frame of the video.
+            Update::Head(p, age) => {
+                c.head_seen = p.is_some();
+                if let Some(p) = p {
+                    let now = Instant::now();
+                    let now = now.checked_sub(age).unwrap_or(now);
+                    // After a gap the old movement means nothing.
+                    c.head_before = c.head.filter(|_| c.costume_alpha > 0.0);
+                    c.head = Some((p, now));
+                }
+                redraw = false;
             }
             // Paced by the fps cap through `animating`, not drawn at once.
             Update::Face(p) => {

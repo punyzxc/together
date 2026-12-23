@@ -8,6 +8,7 @@
 //! wake-up event.
 
 mod aspect;
+mod costume;
 mod decor;
 mod geom;
 mod gfx;
@@ -15,6 +16,7 @@ mod host;
 mod mask;
 mod window;
 
+pub use costume::{Costume, HeadPose, Hold, Light, Material, Model, Piece, HOLDS};
 pub use decor::{Anchor, CardLook, Decor, DecorLayer, FacePoint, FacePose, SpriteImage};
 pub use geom::fill_crop;
 pub use gfx::Readback;
@@ -23,3 +25,6 @@ pub use host::{
     OverlayEvent, OverlayHost, OverlayStats, Result,
 };
 pub use window::MIN_CARD_SIZE;
+
+/// Off-screen pictures kept for costumes: as many as cards can wear one.
+pub(crate) const MAX_CANVASES: usize = 6;

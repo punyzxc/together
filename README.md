@@ -20,6 +20,7 @@
 
 - Фильм или игра на весь экран не останавливают карточки. Обычно Discord перестаёт показывать видео, когда его окно закрыто; Together один раз спрашивает разрешения и дальше запускает Discord с параметром, который это отключает. Файлы и настройки Discord не меняются, чужие окна программа не двигает.
 - Сначала ищется человек, потом рамка вокруг него, поэтому камера находится и в тёмной комнате, а приглашения, демонстрации экрана и фотографии карточку не получают. Если не вышло, камеру можно обвести на снимке звонка.
+- Маски объёмные: поворачиваются вместе с головой, прячутся за ней и освещены так же, как лицо. Программа следит за 478 точками лица своим движком на Rust.
 - Человек сохраняет свою карточку, место и маску, даже если звонок перестроил плитки.
 - Режим «пропускать клики», чтобы карточки не мешали в игре. Выход всегда есть: <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>C</kbd>.
 - Карточки не заходят на субтитры и не попадают в демонстрацию экрана.
@@ -36,11 +37,11 @@ Together смотрит только на окно звонка и только 
 | Запуск до появления окна | 0,4–0,5 с |
 | Окно закрыто, программа ждёт звонка | 0 % процессора, 38–49 МБ памяти (своей около 9 МБ, остальное библиотеки Windows) |
 | Две карточки по 30 кадров в секунду | добавляют 0,1–0,3 % процессора и 34 МБ |
-| Две карточки, обе с масками | добавляют 0,8–0,9 % процессора и 44–46 МБ |
+| Два человека в 3D-масках | добавляют до 4 % процессора и около 100 МБ, видеокарта занята меньше чем на 1 % мощности |
 | Пять минут звонка с масками | память не выросла |
 | Размер программы | 14 МБ, один файл |
 
-Процент считается от всего процессора. Замеры сделаны на одном компьютере с имитацией звонка 1280 × 720; повторить: `cargo test --release -p together --test load -- --ignored --nocapture`. Нагрузка на видеокарту отдельно не измерена.
+Процент считается от всего процессора. Замеры сделаны на одном компьютере с имитацией звонка 1280 × 720; повторить: `cargo test --release -p together --test load -- --ignored --nocapture`. Процессор в простое работает на пониженной частоте, поэтому доли скорее завышены.
 
 Как это достигнуто: кадры не покидают видеокарту, один захват обслуживает все карточки, лица ищутся только у тех, на ком маска, а закрытое окно ничего не рисует.
 
@@ -106,11 +107,11 @@ Press "Show the cameras" once. Together finds the Discord window, finds the peop
 | Start to visible window | 0.4–0.5 s |
 | Window closed, waiting for a call | 0 % CPU, 38–49 MB of memory (about 9 MB its own, the rest is Windows libraries) |
 | Two cards at 30 fps | add 0.1–0.3 % CPU and 34 MB |
-| Two cards, both with masks | add 0.8–0.9 % CPU and 44–46 MB |
+| Two people in 3D masks | add up to 4 % CPU and about 100 MB, less than 1 % of the graphics card |
 | Five minutes with masks | no memory growth |
 | Program size | 14 MB, one file |
 
-Percent of the whole CPU, one computer, a simulated 1280 × 720 call. GPU load was not measured separately.
+Percent of the whole CPU, one computer, a simulated 1280 × 720 call. The processor was idling at a low clock, so the shares are rather too high.
 
 **How it works.** Windows Graphics Capture delivers frames on the graphics card; one capture feeds all cards (Direct3D 11, DirectComposition). A scaled-down picture goes to our own tile detector and a dependency-free port of the YuNet face network. An autopilot on its own thread ties this together and survives closed and minimized windows, rearranged tiles and graphics driver resets. The control window is Slint with a software renderer.
 

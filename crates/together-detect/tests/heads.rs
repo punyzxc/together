@@ -226,3 +226,30 @@ fn a_lost_head_waits_eases_and_goes() {
     // Back again: at once.
     assert!(s.look(&draw(STILL)).is_some_and(|h| h.presence == 1.0));
 }
+
+#[test]
+#[ignore = "timing, run in release"]
+fn time_of_a_look() {
+    for (name, light) in [("day", 1.0), ("night", 0.12)] {
+        for plain in [false, true] {
+            let mut s = Scene::new();
+            if plain {
+                s.head = HeadTracker::without_expression();
+            }
+            let bgra = draw(Pose { light, ..STILL });
+            (0..5).for_each(|_| drop(s.look(&bgra)));
+            let mut ms: Vec<f64> = (0..60)
+                .map(|_| {
+                    let t = std::time::Instant::now();
+                    s.look(&bgra);
+                    t.elapsed().as_secs_f64() * 1e3
+                })
+                .collect();
+            ms.sort_by(f64::total_cmp);
+            eprintln!(
+                "{name}, plain {plain}: median {:.2} ms, best {:.2}",
+                ms[30], ms[0]
+            );
+        }
+    }
+}

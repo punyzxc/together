@@ -28,6 +28,8 @@ pub struct Head {
     pub fit: Fit,
     /// `POINTS` points in the picture: x, y in pixels.
     pub points: Vec<[f32; 2]>,
+    /// The same in centimetres of the head: x right, y up, z to the viewer.
+    pub shape: Vec<[f32; 3]>,
     /// `EXPRESSIONS` values in `0..=1`, relative to how this face looks at rest.
     pub expression: [f32; EXPRESSIONS],
     /// `1` while the face is seen; falls to `0` while it eases away.
@@ -75,7 +77,6 @@ struct Track {
     centre: [Steady; 2],
     size: Steady,
     turn_speed: f32,
-    shape: Vec<[f32; 3]>,
     face: Vec<Steady>,
     seen_ms: u64,
     now_ms: u64,
@@ -88,12 +89,22 @@ pub struct HeadTracker {
     /// Expression values of this face at rest; learned while it is watched.
     rest: Option<[f32; EXPRESSIONS]>,
     rgb: Vec<f32>,
+    /// Masks need no expression: without it a look is a sixth cheaper.
+    plain: bool,
 }
 
 impl HeadTracker {
     /// New tracker that knows nobody.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// New tracker that finds the head but not what the face does: `expression` stays 0.
+    pub fn without_expression() -> Self {
+        HeadTracker {
+            plain: true,
+            ..Self::default()
+        }
     }
 
     /// Does the tracker need a face from [`crate::FaceFinder`] to start?
@@ -157,12 +168,15 @@ impl HeadTracker {
         };
         let crop = around_points(&points);
         let flat: Vec<[f32; 2]> = points.iter().map(|p| [p[0], p[1]]).collect();
-        let seen = net.expression(&flat);
         let dt = self
             .track
             .as_ref()
             .map_or(1.0, |t| (now_ms - t.now_ms) as f32 / 1000.0);
-        let expression = self.beyond_rest(seen, raw.turn.angles()[0], dt);
+        let expression = if self.plain {
+            [0.0; EXPRESSIONS]
+        } else {
+            self.beyond_rest(net.expression(&flat), raw.turn.angles()[0], dt)
+        };
         let shape: Vec<[f32; 3]> = points.iter().map(|p| raw.inside(*p)).collect();
         // A jump of a whole face is another person, or the first look.
         let near = self.track.as_ref().is_some_and(|t| {
@@ -174,6 +188,7 @@ impl HeadTracker {
                 head: Head {
                     fit: raw,
                     points: flat,
+                    shape,
                     expression,
                     presence: 1.0,
                 },
@@ -181,7 +196,6 @@ impl HeadTracker {
                 centre: raw.centre.map(Steady::new),
                 size: Steady::new(raw.scale.ln()),
                 turn_speed: 0.0,
-                shape,
                 face: expression.iter().map(|v| Steady::new(*v)).collect(),
                 seen_ms: now_ms,
                 now_ms,
@@ -219,14 +233,16 @@ impl HeadTracker {
         };
         // The shape of the face is steadied apart from the movement of the head.
         let calm = share(3.0, dt);
-        for (old, new) in t.shape.iter_mut().zip(&shape) {
+        for (old, new) in t.head.shape.iter_mut().zip(&shape) {
             for i in 0..3 {
                 old[i] += calm * (new[i] - old[i]);
             }
         }
         let fit = t.head.fit;
         t.head.points.clear();
-        t.head.points.extend(t.shape.iter().map(|p| fit.place(*p)));
+        t.head
+            .points
+            .extend(t.head.shape.iter().map(|p| fit.place(*p)));
         for (i, s) in t.face.iter_mut().enumerate() {
             // Eyelids are quick; everything else may take its time.
             let calm = if BLINK.contains(&i) { 6.0 } else { 2.5 };
@@ -285,7 +301,9 @@ impl HeadTracker {
             t.head.presence = 1.0 - (gone - HOLD_MS) as f32 / EASE_MS as f32;
             let fit = t.head.fit;
             t.head.points.clear();
-            t.head.points.extend(t.shape.iter().map(|p| fit.place(*p)));
+            t.head
+                .points
+                .extend(t.head.shape.iter().map(|p| fit.place(*p)));
         }
     }
 }
@@ -384,6 +402,15 @@ fn lift(rgb: &mut [f32]) {
     let power = BRIGHT.ln() / mean.ln();
     if power < 0.95 {
         let power = power.max(STRONGEST);
-        rgb.iter_mut().for_each(|v| *v = v.powf(power));
+        // A table is as good as the function and twenty times faster.
+        const STEPS: usize = 1024;
+        let table: Vec<f32> = (0..=STEPS)
+            .map(|i| (i as f32 / STEPS as f32).powf(power))
+            .collect();
+        for v in rgb {
+            let at = v.clamp(0.0, 1.0) * STEPS as f32;
+            let i = (at as usize).min(STEPS - 1);
+            *v = table[i] + (table[i + 1] - table[i]) * (at - i as f32);
+        }
     }
 }

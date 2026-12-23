@@ -117,10 +117,63 @@ pub fn depthwise(
     }
 }
 
+#[inline(always)]
+fn prelu_loop(x: &[f32], alpha: &[f32], y: &mut [f32]) {
+    let c = alpha.len();
+    for (y, x) in y.chunks_exact_mut(c).zip(x.chunks_exact(c)) {
+        for ((y, x), a) in y.iter_mut().zip(x).zip(alpha) {
+            *y = x.max(0.0) + a * x.min(0.0);
+        }
+    }
+}
+
+#[inline(always)]
+fn add_loop(a: &[f32], b: &[f32], y: &mut [f32]) {
+    for ((y, a), b) in y.iter_mut().zip(a).zip(b) {
+        *y = a + b;
+    }
+}
+
+/// Negative values are multiplied by `alpha`, one per channel.
+pub fn prelu(fast: bool, x: &[f32], alpha: &[f32], y: &mut [f32]) {
+    #[cfg(target_arch = "x86_64")]
+    if fast {
+        // SAFETY: AVX2 and FMA were detected.
+        return unsafe { avx::prelu(x, alpha, y) };
+    }
+    let _ = fast;
+    prelu_loop(x, alpha, y);
+}
+
+/// `y = a + b`.
+pub fn add(fast: bool, a: &[f32], b: &[f32], y: &mut [f32]) {
+    #[cfg(target_arch = "x86_64")]
+    if fast {
+        // SAFETY: AVX2 and FMA were detected.
+        return unsafe { avx::add(a, b, y) };
+    }
+    let _ = fast;
+    add_loop(a, b, y);
+}
+
 #[cfg(target_arch = "x86_64")]
 mod avx {
     use super::WIDE;
     use std::arch::x86_64::*;
+
+    /// # Safety
+    /// AVX2 and FMA. The same loop, compiled for wide registers.
+    #[target_feature(enable = "avx2,fma")]
+    pub unsafe fn prelu(x: &[f32], alpha: &[f32], y: &mut [f32]) {
+        super::prelu_loop(x, alpha, y);
+    }
+
+    /// # Safety
+    /// AVX2 and FMA.
+    #[target_feature(enable = "avx2,fma")]
+    pub unsafe fn add(a: &[f32], b: &[f32], y: &mut [f32]) {
+        super::add_loop(a, b, y);
+    }
 
     /// # Safety
     /// AVX2 and FMA; `x` holds `R * inp` and `panel` `WIDE * inp` values.

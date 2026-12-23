@@ -9,7 +9,7 @@
 | [0005](0005-ts-contracts.md) | TS-контракты (ts-rs) | Superseded |
 | [0006](0006-native-rust-ui-slint.md) | Нативный Rust UI на Slint | Accepted |
 | [0007](0007-effects-sync-events-only.md) | Синхронизация эффектов: только события | Proposed (future) |
-| [0008](0008-face-rig-masks-characters.md) | Лицо, маски и 3D-персонажи | Proposed (основа проверена) |
+| [0008](0008-face-rig-masks-characters.md) | Лицо, маски и 3D-персонажи | Accepted для масок, персонажи отложены |
 
 ## Шаблон
 

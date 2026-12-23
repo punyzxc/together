@@ -389,22 +389,26 @@ impl Net {
                 }
                 Op::Prelu(alpha) => {
                     let (x, from) = get(0);
-                    let c = from[from.len() - 1];
-                    assert_eq!(alpha.len(), c);
-                    for (y, x) in y.chunks_exact_mut(c).zip(x.chunks_exact(c)) {
-                        for ((y, x), a) in y.iter_mut().zip(x).zip(alpha) {
-                            *y = x.max(0.0) + a * x.min(0.0);
-                        }
-                    }
+                    assert_eq!(alpha.len(), from[from.len() - 1]);
+                    kernels::prelu(self.fast, x, alpha, &mut y);
                 }
                 Op::Pad(p) => {
                     let (x, from) = get(0);
                     y.fill(0.0);
-                    for_each(from, |i, at| y[index(to, |d| at[d] + p[d * 2])] = x[i]);
+                    // Whole lines of the last axis at once.
+                    let last = from.len() - 1;
+                    let n = from[last];
+                    for_each(&from[..last], |i, at| {
+                        let row = index(&to[..last], |d| at[d] + p[d * 2]);
+                        let start = row * to[last] + p[last * 2];
+                        y[start..start + n].copy_from_slice(&x[i * n..][..n]);
+                    });
                 }
                 Op::Two(pair, relu) => {
                     let ((a, sa), (b, sb)) = (get(0), get(1));
-                    if sa == sb {
+                    if sa == sb && matches!(pair, Pair::Add) {
+                        kernels::add(self.fast, a, b, &mut y);
+                    } else if sa == sb {
                         pair.each(&mut y, a, b);
                     } else {
                         // Row by row; a side with one element in the last axis is repeated.

@@ -8,10 +8,11 @@ use call::*;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use together::decor::Wardrobe;
 use together::pilot::{Cmd, Outfit, Pilot, Prefs, State};
 use together::spots::{Area, Arrange};
 use together_core::{Border, RegionRect, Shape};
-use together_overlay::{Anchor, CardLook, Decor, DecorLayer, FacePoint, SpriteImage};
+use together_overlay::CardLook;
 
 #[test]
 fn the_pilot_follows_a_call_without_help() {
@@ -84,26 +85,9 @@ fn the_pilot_follows_a_call_without_help() {
     });
 
     // Masks may be put on while the call runs.
-    let dot = Arc::new(SpriteImage {
-        width: 2,
-        height: 2,
-        rgba: vec![255; 16],
-    });
     prefs.outfits = vec![Outfit {
         frame: None,
-        mask: Some(Arc::new(Decor {
-            layers: vec![DecorLayer {
-                image: dot,
-                anchor: Anchor::Face {
-                    point: FacePoint::Nose,
-                },
-                offset: (0.0, 0.0),
-                width: 1.0,
-                rotation_deg: 0.0,
-                behind: false,
-                clip: false,
-            }],
-        })),
+        mask: Wardrobe::default().mask(1),
     }];
     pilot.send(Cmd::Prefs(Box::new(prefs.clone())));
     pilot.send(Cmd::Still);

@@ -132,7 +132,7 @@ strings! {
     set_mark_empty, "mark-empty", "Снимка нет. Откройте окно звонка и попробуйте ещё раз.", "No picture. Open the call window and try again.";
     set_done, "done", "Готово", "Done";
     set_about, "about", "Together смотрит только на окно звонка. Кадры не сохраняются и никуда не отправляются. Микрофон и камера не нужны.", "Together looks only at the call window. Frames are never saved or sent. It does not use your microphone or camera.";
-    set_licences, "licences", "Шрифт Onest (OFL 1.1), значки Lucide (ISC), поиск лиц YuNet (BSD-3-Clause, © 2015-2019 Shiqi Yu).", "Onest font (OFL 1.1), Lucide icons (ISC), YuNet face detection (BSD-3-Clause, © 2015-2019 Shiqi Yu).";
+    set_licences, "licences", "Шрифт Onest (OFL 1.1), значки Lucide (ISC), поиск лиц YuNet (BSD-3-Clause, © 2015-2019 Shiqi Yu), точки лица MediaPipe (Apache 2.0).", "Onest font (OFL 1.1), Lucide icons (ISC), YuNet face detection (BSD-3-Clause, © 2015-2019 Shiqi Yu), MediaPipe face points (Apache 2.0).";
 }
 
 /// All keys with both translations.

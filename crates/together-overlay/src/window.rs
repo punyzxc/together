@@ -13,6 +13,7 @@
 //! [`crate::host::modal_pump`].
 
 use crate::aspect::{lock_aspect, Edge};
+use crate::costume::Costume;
 use crate::decor::{self, Decor};
 use crate::geom;
 use crate::host::{CardBounds, EventSink};
@@ -72,6 +73,8 @@ pub(crate) struct CardState {
     pub look: Cell<CardLook>,
     pub frame: RefCell<Option<Arc<Decor>>>,
     pub mask: RefCell<Option<Arc<Decor>>>,
+    /// Things worn on the head need the same room around the video as a mask.
+    pub costume: RefCell<Option<Arc<Costume>>>,
     /// Locked width / height for mouse resizing; 0 = free.
     pub aspect: Cell<f32>,
     pub settings: Rc<Settings>,
@@ -138,6 +141,7 @@ impl CardState {
             look: Cell::new(look),
             frame: RefCell::new(None),
             mask: RefCell::new(None),
+            costume: RefCell::new(None),
             aspect: Cell::new(0.0),
             settings,
             events,
@@ -161,12 +165,13 @@ impl CardState {
     }
 
     pub fn margins(&self, video: (u32, u32)) -> [u32; 4] {
+        let empty = self.costume.borrow().as_ref().map(|_| Decor::default());
         decor::margins(
             video,
             self.dpi_scale(),
             self.look.get().shadow,
             self.frame.borrow().as_deref(),
-            self.mask.borrow().as_deref(),
+            self.mask.borrow().as_deref().or(empty.as_ref()),
         )
     }
 

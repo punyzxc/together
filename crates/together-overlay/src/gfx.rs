@@ -1,8 +1,9 @@
 //! D3D11 pipeline, sprite textures and per-card DirectComposition swap chain.
 
+use crate::costume::stage::{Shot, Stage};
 use crate::decor::{Quad, SpriteImage, SHADOW_ALPHA, SHADOW_BLUR, SHADOW_DY};
 use crate::{CardLook, OverlayError, Result};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use together_core::{Shape, SourceState};
 use windows::core::{s, Interface};
 use windows::Win32::Foundation::{E_POINTER, HWND};
@@ -52,6 +53,8 @@ pub(crate) struct Scene<'a> {
     pub state: SourceState,
     pub behind: Vec<Sprite>,
     pub front: Vec<Sprite>,
+    /// Things worn on the head: over the video, under the frame.
+    pub costume: Option<Shot<'a>>,
 }
 
 /// Pixel data copied from a card's back buffer (BGRA, premultiplied alpha).
@@ -114,19 +117,25 @@ pub(crate) struct Pipeline {
     sampler: ID3D11SamplerState,
     blend: ID3D11BlendState,
     raster: ID3D11RasterizerState,
+    /// Draws costumes; created when the first one is worn.
+    stage: RefCell<Option<Stage>>,
 }
 
 fn null_err() -> OverlayError {
     OverlayError::Windows(windows::core::Error::from(E_POINTER))
 }
 
-fn compile(entry: windows::core::PCSTR, target: windows::core::PCSTR) -> Result<ID3DBlob> {
+pub(crate) fn compile(
+    source: &str,
+    entry: windows::core::PCSTR,
+    target: windows::core::PCSTR,
+) -> Result<ID3DBlob> {
     let mut code = None;
     // SAFETY: the source slice is valid for the call; `code` is a valid out slot.
     unsafe {
         D3DCompile(
-            HLSL.as_ptr().cast(),
-            HLSL.len(),
+            source.as_ptr().cast(),
+            source.len(),
             None,
             None,
             None,
@@ -141,7 +150,7 @@ fn compile(entry: windows::core::PCSTR, target: windows::core::PCSTR) -> Result<
     code.ok_or_else(null_err)
 }
 
-fn blob_bytes(b: &ID3DBlob) -> &[u8] {
+pub(crate) fn blob_bytes(b: &ID3DBlob) -> &[u8] {
     // SAFETY: the blob owns `GetBufferSize` readable bytes at `GetBufferPointer` while borrowed.
     unsafe { std::slice::from_raw_parts(b.GetBufferPointer().cast::<u8>(), b.GetBufferSize()) }
 }
@@ -158,8 +167,8 @@ impl Pipeline {
             (factory, ctx, dcomp)
         };
         let multithread: ID3D11Multithread = context.cast()?;
-        let vsb = compile(s!("vs"), s!("vs_5_0"))?;
-        let psb = compile(s!("ps"), s!("ps_5_0"))?;
+        let vsb = compile(HLSL, s!("vs"), s!("vs_5_0"))?;
+        let psb = compile(HLSL, s!("ps"), s!("ps_5_0"))?;
         let (mut vs, mut ps, mut cb, mut sampler) = (None, None, None, None);
         let (mut blend, mut raster) = (None, None);
         let bd = D3D11_BUFFER_DESC {
@@ -215,6 +224,7 @@ impl Pipeline {
             sampler: sampler.ok_or_else(null_err)?,
             blend: blend.ok_or_else(null_err)?,
             raster: raster.ok_or_else(null_err)?,
+            stage: RefCell::new(None),
         })
     }
 
@@ -259,6 +269,16 @@ impl Pipeline {
             let srv: ID3D11ShaderResourceView = srv.ok_or_else(null_err)?;
             self.context.GenerateMips(&srv);
             Ok(srv)
+        }
+    }
+
+    /// Frees what no costume uses any more; all of it if `none` is worn.
+    pub fn sweep_costumes(&self, none: bool) {
+        let mut stage = self.stage.borrow_mut();
+        if none {
+            *stage = None;
+        } else if let Some(s) = stage.as_mut() {
+            s.sweep();
         }
     }
 
@@ -418,9 +438,6 @@ impl CardSurface {
             }
             let rtv = self.rtv.clone().ok_or_else(null_err)?;
             ctx.ClearRenderTargetView(&rtv, &[0.0; 4]);
-            ctx.OMSetRenderTargets(Some(&[Some(rtv)]), None);
-            ctx.OMSetBlendState(&p.blend, None, u32::MAX);
-            ctx.RSSetState(&p.raster);
             ctx.RSSetViewports(Some(&[D3D11_VIEWPORT {
                 TopLeftX: 0.0,
                 TopLeftY: 0.0,
@@ -429,12 +446,18 @@ impl CardSurface {
                 MinDepth: 0.0,
                 MaxDepth: 1.0,
             }]));
-            ctx.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-            ctx.VSSetShader(&p.vs, None);
-            ctx.VSSetConstantBuffers(0, Some(&[Some(p.cb.clone())]));
-            ctx.PSSetShader(&p.ps, None);
-            ctx.PSSetConstantBuffers(0, Some(&[Some(p.cb.clone())]));
-            ctx.PSSetSamplers(0, Some(&[Some(p.sampler.clone())]));
+            let bind = || {
+                ctx.OMSetRenderTargets(Some(&[Some(rtv.clone())]), None);
+                ctx.OMSetBlendState(&p.blend, None, u32::MAX);
+                ctx.RSSetState(&p.raster);
+                ctx.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+                ctx.VSSetShader(&p.vs, None);
+                ctx.VSSetConstantBuffers(0, Some(&[Some(p.cb.clone())]));
+                ctx.PSSetShader(&p.ps, None);
+                ctx.PSSetConstantBuffers(0, Some(&[Some(p.cb.clone())]));
+                ctx.PSSetSamplers(0, Some(&[Some(p.sampler.clone())]));
+            };
+            bind();
             if sc.look.shadow {
                 let mut cb = base;
                 cb.params[3] = 0.0;
@@ -461,6 +484,16 @@ impl CardSurface {
             };
             sc.behind.iter().for_each(sprite);
             p.quad(base, sc.srv);
+            if let Some(shot) = &sc.costume {
+                let mut stage = p.stage.borrow_mut();
+                if stage.is_none() {
+                    *stage = Some(Stage::new(&p.device)?);
+                }
+                if let Some(s) = stage.as_mut() {
+                    s.draw(ctx, &rtv, (self.width, self.height), shot)?;
+                }
+                bind();
+            }
             sc.front.iter().for_each(sprite);
             ctx.PSSetShaderResources(0, Some(&[None]));
             ctx.OMSetRenderTargets(None, None);

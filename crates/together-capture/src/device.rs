@@ -59,6 +59,9 @@ impl GpuDevice {
             let _ = mt.SetMultithreadProtected(true);
         }
         let dxgi: IDXGIDevice = device.cast()?;
+        // A game or a film goes first when the graphics card is busy.
+        // SAFETY: plain COM call; a refusal changes nothing.
+        let _ = unsafe { dxgi.SetGPUThreadPriority(-1) };
         // SAFETY: `dxgi` is a valid DXGI device; the result is a WinRT wrapper around it.
         let winrt: IDirect3DDevice =
             unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi)? }.cast()?;

@@ -7,6 +7,7 @@ pub mod awake;
 pub mod cover;
 pub mod decor;
 pub mod i18n;
+pub mod light;
 pub mod people;
 pub mod pilot;
 pub mod spots;
