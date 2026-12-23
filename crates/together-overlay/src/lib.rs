@@ -10,6 +10,7 @@
 mod aspect;
 mod costume;
 mod decor;
+mod feed;
 mod geom;
 mod gfx;
 mod host;
@@ -18,6 +19,7 @@ mod window;
 
 pub use costume::{Costume, HeadPose, Hold, Light, Material, Model, Piece, HOLDS};
 pub use decor::{Anchor, CardLook, Decor, DecorLayer, FacePoint, FacePose, SpriteImage};
+pub use feed::{Feed, FeedInput, FeedSink};
 pub use geom::fill_crop;
 pub use gfx::Readback;
 pub use host::{

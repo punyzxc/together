@@ -6,6 +6,7 @@
 pub(crate) mod stage;
 
 use std::sync::Arc;
+use std::time::Instant;
 
 /// How a surface looks.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -194,6 +195,54 @@ impl HeadPose {
             scale: on(before.scale, self.scale).max(self.scale * 0.5),
             ..*self
         }
+    }
+}
+
+/// Seconds until a costume is there or gone.
+const FADE: f32 = 0.15;
+
+/// The head a costume is worn on, from look to look.
+#[derive(Default)]
+pub(crate) struct Wearer {
+    head: Option<(HeadPose, Instant)>,
+    before: Option<(HeadPose, Instant)>,
+    seen: bool,
+    alpha: f32,
+}
+
+impl Wearer {
+    /// Where the head is in the picture taken at `at`, or that it is not seen any more.
+    pub fn see(&mut self, pose: Option<HeadPose>, at: Instant) {
+        self.seen = pose.is_some();
+        if let Some(p) = pose {
+            // After a gap the old movement means nothing.
+            self.before = self.head.filter(|_| self.alpha > 0.0);
+            self.head = Some((p, at));
+        }
+    }
+
+    /// How much of the costume is there, `0..=1`.
+    pub fn alpha(&self) -> f32 {
+        self.alpha
+    }
+
+    pub fn fading(&self) -> bool {
+        self.head.is_some() && self.alpha != f32::from(u8::from(self.seen))
+    }
+
+    /// Fades with the head and says where the head is in the picture taken at `at`.
+    pub fn step(&mut self, dt: f32, at: Instant) -> Option<HeadPose> {
+        let step = if self.seen { dt } else { -dt } / FADE;
+        self.alpha = (self.alpha + step).clamp(0.0, 1.0);
+        if self.alpha == 0.0 && !self.seen {
+            (self.head, self.before) = (None, None);
+        }
+        let (pose, then) = self.head?;
+        let Some((before, first)) = self.before.filter(|_| self.seen) else {
+            return Some(pose);
+        };
+        let seconds = |a: Instant, b: Instant| a.saturating_duration_since(b).as_secs_f32();
+        Some(pose.ahead(&before, seconds(then, first), seconds(at, then)))
     }
 }
 

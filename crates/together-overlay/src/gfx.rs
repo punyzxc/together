@@ -121,7 +121,7 @@ pub(crate) struct Pipeline {
     stage: RefCell<Option<Stage>>,
 }
 
-fn null_err() -> OverlayError {
+pub(crate) fn null_err() -> OverlayError {
     OverlayError::Windows(windows::core::Error::from(E_POINTER))
 }
 
@@ -302,7 +302,11 @@ impl Pipeline {
 }
 
 /// Holds the device lock for the duration of a multi-call pipeline sequence.
-struct DeviceLock<'a>(&'a ID3D11Multithread);
+pub(crate) struct DeviceLock<'a>(&'a ID3D11Multithread);
+
+pub(crate) fn lock_device(m: &ID3D11Multithread) -> DeviceLock<'_> {
+    DeviceLock::new(m)
+}
 
 impl<'a> DeviceLock<'a> {
     fn new(m: &'a ID3D11Multithread) -> Self {

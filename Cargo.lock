@@ -4366,6 +4366,7 @@ version = "0.1.0"
 dependencies = [
  "together-core",
  "windows",
+ "windows-core",
 ]
 
 [[package]]

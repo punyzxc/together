@@ -119,10 +119,10 @@ unsafe impl Sync for FrameSnapshot {}
 /// non-blocking, and must not drop the session.
 pub type FrameCallback = Arc<dyn Fn(&FrameSnapshot) + Send + Sync>;
 
-struct Persist {
-    texture: ID3D11Texture2D,
-    srv: ID3D11ShaderResourceView,
-    size: ContentSize,
+pub(crate) struct Persist {
+    pub texture: ID3D11Texture2D,
+    pub srv: ID3D11ShaderResourceView,
+    pub size: ContentSize,
 }
 
 // SAFETY: same reasoning as for `FrameSnapshot`.
@@ -415,7 +415,7 @@ fn composed_at(frame: &Direct3D11CaptureFrame) -> Instant {
         .unwrap_or(now)
 }
 
-fn create_persist(gpu: &GpuDevice, size: ContentSize) -> windows::core::Result<Persist> {
+pub(crate) fn create_persist(gpu: &GpuDevice, size: ContentSize) -> windows::core::Result<Persist> {
     let desc = D3D11_TEXTURE2D_DESC {
         Width: size.width,
         Height: size.height,

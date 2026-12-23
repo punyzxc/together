@@ -1,7 +1,7 @@
 //! The overlay thread: card state, message loop, rendering schedule, commands.
 
 use crate::costume::stage::Shot;
-use crate::costume::{Costume, HeadPose};
+use crate::costume::{Costume, HeadPose, Wearer};
 use crate::decor::{self, Decor, FacePose};
 use crate::geom;
 use crate::gfx::{CardSurface, Pipeline, Readback, Scene, Sprite};
@@ -715,11 +715,8 @@ struct Card {
     pose_target: Option<[f32; 8]>,
     pose: Option<[f32; 8]>,
     mask_alpha: f32,
-    /// The last two places of the head and when they came.
-    head: Option<(HeadPose, Instant)>,
-    head_before: Option<(HeadPose, Instant)>,
-    head_seen: bool,
-    costume_alpha: f32,
+    /// The head the costume is worn on.
+    head: Wearer,
 }
 
 impl Card {
@@ -732,11 +729,7 @@ impl Card {
         if self.source != SourceState::Live {
             return false;
         }
-        let target = f32::from(u8::from(self.head_seen));
-        if self.state.costume.borrow().is_some()
-            && self.head.is_some()
-            && self.costume_alpha != target
-        {
+        if self.state.costume.borrow().is_some() && self.head.fading() {
             return true;
         }
         if !self.has_mask() {
@@ -746,25 +739,6 @@ impl Card {
             Some(t) => self.mask_alpha < 1.0 || self.pose != Some(t),
             None => self.pose.is_some(),
         }
-    }
-
-    /// Fades the costume with the head and says where the head is in the picture taken at `now`.
-    fn step_head(&mut self, dt: f32, now: Instant) -> Option<HeadPose> {
-        let step = dt / MASK_FADE;
-        self.costume_alpha = if self.head_seen {
-            (self.costume_alpha + step).min(1.0)
-        } else {
-            (self.costume_alpha - step).max(0.0)
-        };
-        if self.costume_alpha == 0.0 && !self.head_seen {
-            (self.head, self.head_before) = (None, None);
-        }
-        let (pose, at) = self.head?;
-        let Some((before, then)) = self.head_before.filter(|_| self.head_seen) else {
-            return Some(pose);
-        };
-        let seconds = |a: Instant, b: Instant| a.saturating_duration_since(b).as_secs_f32();
-        Some(pose.ahead(&before, seconds(at, then), seconds(now, at)))
     }
 
     fn step_face(&mut self, dt: f32) {
@@ -920,7 +894,7 @@ impl Card {
         )?;
         self.step_face(dt);
         let frame = self.frames.get();
-        let head = self.step_head(dt, frame.as_ref().map_or(now, |f| f.at));
+        let head = self.head.step(dt, frame.as_ref().map_or(now, |f| f.at));
         let mut worn = None;
         let mut uv = [0.0, 0.0, 1.0, 1.0];
         let mut face = None;
@@ -977,7 +951,7 @@ impl Card {
             pose,
             centre: (centre.0 + margin[0] as f32, centre.1 + margin[1] as f32),
             cm,
-            strength: self.costume_alpha * self.state.look.get().opacity,
+            strength: self.head.alpha() * self.state.look.get().opacity,
         });
         let (behind, front) = self.sprites(pipe, cache, (video.0 as f32, video.1 as f32), face)?;
         let scene = Scene {
@@ -1129,10 +1103,7 @@ impl Overlay {
             pose_target: None,
             pose: None,
             mask_alpha: 0.0,
-            head: None,
-            head_before: None,
-            head_seen: false,
-            costume_alpha: 0.0,
+            head: Wearer::default(),
         };
         card.sync_aspect();
         if cfg.visible {
@@ -1215,12 +1186,7 @@ impl Overlay {
             }
             // Drawn with the next frame of the video.
             Update::Head(p, at) => {
-                c.head_seen = p.is_some();
-                if let Some(p) = p {
-                    // After a gap the old movement means nothing.
-                    c.head_before = c.head.filter(|_| c.costume_alpha > 0.0);
-                    c.head = Some((p, at));
-                }
+                c.head.see(p, at);
                 redraw = false;
             }
             // Paced by the fps cap through `animating`, not drawn at once.

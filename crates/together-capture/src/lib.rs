@@ -16,6 +16,7 @@ mod session_tests;
 mod test_util;
 #[cfg(test)]
 mod test_window;
+mod webcam;
 
 pub mod discovery;
 
@@ -29,3 +30,4 @@ pub use region_sampler::{RegionSampler, SampleImage};
 pub use session::{
     BorderOutcome, CaptureConfig, CaptureEvent, CaptureSession, FrameCallback, FrameSnapshot,
 };
+pub use webcam::{webcams, Webcam, WebcamFault, WebcamInfo};

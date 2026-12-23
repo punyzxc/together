@@ -5,7 +5,7 @@ use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_11_0};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Multithread,
-    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION,
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_SDK_VERSION,
 };
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::System::WinRT::Direct3D11::CreateDirect3D11DeviceFromDXGIDevice;
@@ -32,19 +32,22 @@ impl GpuDevice {
         let mut device = None;
         let mut context = None;
         // SAFETY: out pointers are valid Option slots; default adapter.
-        unsafe {
+        let mut create = |flags| unsafe {
             D3D11CreateDevice(
                 None,
                 D3D_DRIVER_TYPE_HARDWARE,
                 HMODULE::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                flags,
                 Some(&[D3D_FEATURE_LEVEL_11_0]),
                 D3D11_SDK_VERSION,
                 Some(&mut device),
                 None,
                 Some(&mut context),
-            )?;
-        }
+            )
+        };
+        // Only the own camera needs the video part; a card without it still shows calls.
+        let base = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+        create(base | D3D11_CREATE_DEVICE_VIDEO_SUPPORT).or_else(|_| create(base))?;
         let (device, context) = match (device, context) {
             (Some(d), Some(c)) => (d, c),
             _ => {
