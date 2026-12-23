@@ -210,10 +210,10 @@ fn bad_v2_values_and_missing_v2_fields_are_rejected() {
 }
 
 #[test]
-fn keeping_the_call_alive_is_on_unless_turned_off() {
+fn the_call_window_is_only_moved_if_the_user_wants_it() {
     let mut s = Settings::from_json(&v2_full().to_string()).unwrap();
-    assert!(s.ui.keep_call_alive);
-    s.ui.keep_call_alive = false;
+    assert!(!s.ui.keep_call_alive);
+    s.ui.keep_call_alive = true;
     let text = serde_json::to_string(&s).unwrap();
-    assert!(!Settings::from_json(&text).unwrap().ui.keep_call_alive);
+    assert!(Settings::from_json(&text).unwrap().ui.keep_call_alive);
 }

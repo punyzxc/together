@@ -725,7 +725,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
             area,
             subtitles: true,
             hide_from_capture: true,
-            keep_call_alive: true,
+            keep_call_alive: false,
             click_through: false,
         },
         Box::new(move |u| {

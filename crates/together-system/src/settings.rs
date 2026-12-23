@@ -94,17 +94,13 @@ pub struct Ui {
     pub same_look: bool,
     pub reduce_motion: ReduceMotion,
     /// Move a covered call window to the edge of the screen so that it keeps drawing.
-    /// Written only when it is off.
-    #[serde(default = "yes", skip_serializing_if = "is_on")]
+    /// Off by default, as the window then lies on top of others; written only when it is on.
+    #[serde(default, skip_serializing_if = "is_off")]
     pub keep_call_alive: bool,
 }
 
-fn yes() -> bool {
-    true
-}
-
-fn is_on(v: &bool) -> bool {
-    *v
+fn is_off(v: &bool) -> bool {
+    !*v
 }
 
 impl Default for Ui {
@@ -114,7 +110,7 @@ impl Default for Ui {
             subtitle_space: true,
             same_look: true,
             reduce_motion: ReduceMotion::System,
-            keep_call_alive: true,
+            keep_call_alive: false,
         }
     }
 }

@@ -51,7 +51,7 @@ strings! {
     set_minimized, "minimized", "Окно звонка свёрнуто", "The call window is minimized";
     set_minimized_hint, "minimized-hint", "Разверните его: свёрнутое окно не отдаёт видео.", "Restore it: a minimized window gives no video.";
     set_frozen, "frozen", "Видео остановилось", "The video stopped";
-    set_frozen_hint, "frozen-hint", "Окно звонка полностью закрыто. Оставьте на виду хотя бы его край.", "The call window is fully covered. Keep at least an edge of it visible.";
+    set_frozen_hint, "frozen-hint", "Discord закрыт другими окнами и не показывает видео. Оставьте на виду хотя бы его край.", "Discord is behind other windows and shows no video. Keep at least an edge of it visible.";
     set_failed, "failed", "Не получилось вывести картинку", "The picture could not be shown";
     set_failed_hint, "failed-hint", "Пробую ещё раз. Если не пройдёт, обновите драйвер видеокарты.", "Trying again. If it keeps failing, update the graphics driver.";
     set_live, "live", "Камеры на экране", "Cameras are on screen";
@@ -92,8 +92,8 @@ strings! {
     set_auto, "auto", "Показывать автоматически", "Show cameras automatically";
     set_auto_hint, "auto-hint", "Как только начнётся звонок.", "As soon as a call starts.";
     set_autostart, "autostart", "Запускать вместе с Windows", "Start with Windows";
-    set_alive, "alive", "Не терять звонок под другими окнами", "Keep the call alive under other windows";
-    set_alive_hint, "alive-hint", "Discord перестаёт показывать видео, когда закрыт. Together отодвинет его к краю экрана и вернёт, как только вы к нему перейдёте.", "Discord stops its video when covered. Together moves it to the edge of the screen and back as soon as you turn to it.";
+    set_alive, "alive", "Не давать Discord заснуть", "Keep Discord awake";
+    set_alive_hint, "alive-hint", "Закрытый другими окнами, он перестаёт показывать видео. Together уберёт его в угол экрана поверх окон. Может мешать сворачивать окна.", "Covered by other windows, it stops its video. Together puts it into a corner on top of the windows. This may get in the way of minimizing windows.";
     set_subtitles, "subtitles", "Не закрывать субтитры", "Keep subtitles clear";
     set_subtitles_hint, "subtitles-hint", "Карточки не заходят в низ экрана.", "Cards stay out of the bottom of the screen.";
     set_private, "private", "Скрыть на демонстрации экрана", "Hide from screen sharing";

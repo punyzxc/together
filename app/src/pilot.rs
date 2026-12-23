@@ -285,6 +285,8 @@ struct Worker {
     /// The call window while it waits in a corner.
     aside: Option<Aside>,
     front: Option<FrontWatcher>,
+    /// The call window is behind other windows and paused.
+    covered: bool,
     /// Covered windows that got their chance to draw, and when it ends. Forgotten when the
     /// user turns to the window.
     peeks: BTreeMap<isize, Instant>,
@@ -352,6 +354,7 @@ impl Worker {
             popped_out: false,
             aside: None,
             front: None,
+            covered: false,
             peeks: BTreeMap::new(),
             pace_from: None,
             waking: now,
@@ -509,6 +512,35 @@ impl Worker {
         now.1.saturating_sub(from) as f32 >= seconds * VIDEO_FPS
     }
 
+    /// A covered call window shows a grey pause picture or an old one: the cards stay and say
+    /// so, instead of vanishing. True while there is nothing to look at.
+    fn pause_covered(&mut self) -> bool {
+        let Some(call) = &self.call else {
+            return false;
+        };
+        let state = call.session.state();
+        let covered = state == SourceState::Live
+            && self.aside.is_none()
+            && !self.prefs.keep_call_alive
+            && call.looked != 0
+            && aside::covered(call.hwnd, &(self.screens)());
+        if covered != self.covered {
+            self.covered = covered;
+            let show = if covered { SourceState::Paused } else { state };
+            for c in self.cards.values() {
+                let _ = c.handle.set_state(show);
+            }
+            if !covered && self.state == State::Frozen {
+                self.set_state(State::Looking);
+                self.settle();
+            }
+        }
+        if covered {
+            self.set_state(State::Frozen);
+        }
+        covered
+    }
+
     /// A call window covered by a film would stop drawing: see [`crate::aside`].
     fn keep_alive(&mut self) {
         let Some(hwnd) = self.call.as_ref().map(|c| c.hwnd) else {
@@ -630,6 +662,7 @@ impl Worker {
         let had = !self.cards.is_empty();
         self.cards.clear();
         self.aside = None;
+        self.covered = false;
         if let Some(c) = self.call.take() {
             c.session.set_on_frame(None);
         }
@@ -793,6 +826,9 @@ impl Worker {
             return self.look_in(if calm { LOOK_CALM } else { LOOK_RARE });
         }
         self.keep_alive();
+        if self.pause_covered() {
+            return self.look_in(LOOK_CALM);
+        }
         if self.waking > Instant::now() {
             // What it shows now is the pause, not the cameras.
             return self.look_in(LOOK_SOON / 4);

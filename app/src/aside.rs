@@ -215,6 +215,9 @@ fn bring_back(hwnd: HWND, front: bool) {
             }
         }
     }
+    if !topmost {
+        unpin(hwnd);
+    }
     let after = match (topmost, front) {
         (true, _) => HWND_TOPMOST,
         (_, true) => HWND_NOTOPMOST,
@@ -225,6 +228,25 @@ fn bring_back(hwnd: HWND, front: bool) {
         // SAFETY: removes our own note.
         let _ = unsafe { RemovePropW(hwnd, NOTE) };
     }
+}
+
+/// Leaves a window where somebody else put it, but not on top of everything.
+fn let_go(hwnd: HWND) {
+    // SAFETY: reads and removes our own note.
+    let v = unsafe { GetPropW(hwnd, NOTE) }.0 as isize;
+    if v != 0 && !read_note(v).1 {
+        unpin(hwnd);
+    }
+    // SAFETY: as above.
+    let _ = unsafe { RemovePropW(hwnd, NOTE) };
+}
+
+/// Takes "always on top" away and changes nothing else. Also works while the window is
+/// minimized, when moving it to the bottom is ignored.
+fn unpin(hwnd: HWND) {
+    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS | SWP_NOOWNERZORDER;
+    // SAFETY: plain window placement; fails harmlessly for a dead window.
+    let _ = unsafe { SetWindowPos(hwnd, Some(HWND_NOTOPMOST), 0, 0, 0, 0, flags) };
 }
 
 /// Puts back what an earlier run left in the corner.
@@ -283,8 +305,7 @@ impl Aside {
         // SAFETY: a note on the window; removed when it goes back or closes.
         unsafe { SetPropW(window, NOTE, Some(HANDLE(home as *mut _))) }.ok()?;
         if !place(window, HWND_TOPMOST, corner) {
-            // SAFETY: removes our own note.
-            let _ = unsafe { RemovePropW(window, NOTE) };
+            let_go(window);
             return None;
         }
         Some(Aside {
@@ -313,8 +334,7 @@ impl Aside {
         if (whole.left, whole.top) == self.corner {
             self.arrived = true;
         } else if self.arrived {
-            // SAFETY: removes our own note.
-            let _ = unsafe { RemovePropW(window, NOTE) };
+            let_go(window);
             self.released = true;
             return false;
         }
