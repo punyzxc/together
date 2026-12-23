@@ -4,13 +4,28 @@
 //! finds rectangle borders, checks them against motion and neighbours and
 //! returns normalized regions marked `Propose` or `Manual`. There is no
 //! identity recognition, no OCR and no file or network I/O of any kind.
+//!
+//! [`find_tiles`] finds camera tiles in a single frame; [`Detector`] is the
+//! older motion based proposal. [`FaceFinder`] and [`FaceTracker`] locate and
+//! smooth faces inside a tile.
 
-#![forbid(unsafe_code)]
+// `unsafe` is denied everywhere except the vendored SIMD kernels in `yunet`.
+#![deny(unsafe_code)]
 
 mod candidates;
+mod face;
 mod geom;
 mod prep;
 mod scoring;
+mod tiles;
+// Vendored code: kept close to upstream, so its style is not linted or formatted.
+#[rustfmt::skip]
+#[allow(unsafe_code, dead_code, clippy::all)]
+mod yunet;
+
+pub use face::{Face, FaceBox, FaceFinder, FaceTracker, Point};
+pub use tiles::{find_tiles, Tile};
+pub use together_core::RegionRect;
 
 use std::collections::VecDeque;
 
