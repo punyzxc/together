@@ -375,12 +375,13 @@ impl Cover {
         })
     }
 
-    /// In front of the other windows, like a film that was started.
-    pub fn raise(&self) {
+    /// In front of the other window, like a film that was started. Windows decides by itself
+    /// where a window that is not activated appears, so the order is set here.
+    pub fn raise_over(&self, other: isize) {
         let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
-        // SAFETY: our own window.
-        unsafe { SetWindowPos(HWND(self.hwnd as *mut _), Some(HWND_TOP), 0, 0, 0, 0, flags) }
-            .expect("raise");
+        let (film, other) = (HWND(self.hwnd as *mut _), HWND(other as *mut _));
+        // SAFETY: our own windows.
+        unsafe { SetWindowPos(other, Some(film), 0, 0, 0, 0, flags) }.expect("raise");
     }
 }
 

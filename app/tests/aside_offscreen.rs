@@ -102,12 +102,14 @@ fn a_covered_call_waits_in_the_corner_and_comes_back() {
         ..screen
     });
     let part = part.expect("small cover");
+    part.raise_over(window.hwnd);
     std::thread::sleep(Duration::from_millis(2600));
     assert!(at_home() && !topmost(window.hwnd));
     drop(part);
 
     // A film over everything.
     let film = Cover::open(screen).expect("cover");
+    film.raise_over(window.hwnd);
     assert!(covered(window.hwnd, &[screen]));
     until("into the corner", 3000, in_corner);
     let r = rect(window.hwnd);
@@ -123,7 +125,7 @@ fn a_covered_call_waits_in_the_corner_and_comes_back() {
     assert!(!topmost(window.hwnd) && !covered(window.hwnd, &[screen]));
 
     // Back to the film, then Together stops.
-    film.raise();
+    film.raise_over(window.hwnd);
     pilot.send(Cmd::Front(film.hwnd));
     until("into the corner again", 1000, in_corner);
     pilot.send(Cmd::Stop);
