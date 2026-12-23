@@ -11,13 +11,15 @@
 //! it looks for people first and for rectangles second. [`PictureFinder`] finds one person filling the
 //! call area, [`tile_at`] tells whether a known tile is still there.
 
-// `unsafe` is denied everywhere except the vendored SIMD kernels in `yunet`.
+// `unsafe` is denied everywhere except the SIMD kernels in `yunet` and `mesh`.
 #![deny(unsafe_code)]
 
 mod camera;
 mod candidates;
 mod face;
 mod geom;
+#[allow(unsafe_code)] // the SIMD loops in `mesh::kernels`
+mod mesh;
 mod picture;
 mod prep;
 mod scoring;
@@ -29,6 +31,7 @@ mod yunet;
 
 pub use camera::{Camera, CameraFinder, Cameras};
 pub use face::{Face, FaceBox, FaceFinder, FaceTracker, Point};
+pub use mesh::{Fit, Head, HeadTracker, MeshNet, Turn, EXPRESSIONS, POINTS, SIDE};
 pub use picture::PictureFinder;
 pub use tiles::{find_tiles, tile_at, Tile};
 pub use together_core::RegionRect;
