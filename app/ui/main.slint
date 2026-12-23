@@ -8,6 +8,7 @@ export { Theme, Tr }
 
 export enum Status { idle, looking, no-call, no-cameras, live, minimized, frozen, failed }
 export struct Pick { label: string, picture: image }
+export struct Worn { ears: image, bow: image, heart: image }
 export struct Mark { x: float, y: float, w: float, h: float }
 
 component Hint inherits Words { font-size: Theme.t-small; color: Theme.text-soft; }
@@ -31,6 +32,15 @@ component PlaceTile inherits PickTile {
             : [{x: 10px, y: 3px}, {x: 21px, y: 3px}];
         for a in self.at: Rectangle { x: a.x; y: a.y; width: 9px; height: 7px; border-radius: 2px; background: Theme.text; }
     }
+}
+
+// A picture in its own proportions, standing on `bottom`.
+component Accessory inherits Image {
+    in property <length> size;
+    in property <length> bottom;
+    width: self.size;
+    height: self.size * self.source.height / max(1, self.source.width);
+    y: self.bottom - self.height;
 }
 
 component Header inherits HorizontalLayout {
@@ -87,7 +97,7 @@ export component MainWindow inherits Window {
     in property <Status> status: Status.idle;
     in property <[string]> people;           // "everyone" and one name per card
     in property <int> cards;                 // on the screen now
-    in property <image> resting;             // picture shown while there are no cameras
+    in property <Worn> worn;                 // what the two cards on the start screen wear
 
     in property <[Pick]> frames;
     in property <[Pick]> masks;
@@ -163,7 +173,12 @@ export component MainWindow inherits Window {
     if root.page == 0 && root.cards == 0: VerticalLayout {
         Rectangle {
             height: 220px; background: Theme.accent; clip: true;
-            Image { source: root.resting; width: 360px; height: 220px; }
+            // A film with two cards on top of it.
+            Image { source: @image-url("../../design/v3/start/screen.svg"); width: 360px; height: 220px; }
+            Accessory { source: root.worn.ears; x: 30px; bottom: 116px; size: 96px; }
+            Image { source: @image-url("../../design/v3/start/cards.svg"); width: 360px; height: 220px; }
+            Accessory { source: root.worn.bow; x: 254px; bottom: 116px; size: 56px; }
+            Accessory { source: root.worn.heart; x: 106px; bottom: 194px; size: 38px; }
             IconButton { x: parent.width - self.width - 10px; y: 10px; on-picture: true; icon: Icons.settings; label: Tr.settings; clicked => { root.page = 1; } }
         }
         VerticalLayout {

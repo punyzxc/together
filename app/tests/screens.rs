@@ -53,9 +53,8 @@ fn fit(ui: &MainWindow, lang: Lang, scale: f32) {
     });
     assert!((ui.get_scale() - scale).abs() < 0.001);
     app::fill_pickers(ui, lang);
-    let picture = app::rest_picture(0, scale);
-    assert_eq!(picture.size().width as f32, 360.0 * scale);
-    ui.set_resting(picture);
+    // Prepared for the exact pixel size.
+    assert_eq!(ui.get_worn().ears.size().width as f32, 96.0 * scale);
 }
 
 fn window(lang: Lang, dark: bool) -> MainWindow {

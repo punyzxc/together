@@ -9,7 +9,7 @@ use crate::i18n::{self, Lang};
 use crate::pilot::{Cmd, Outfit, Pilot, Prefs, State, Update};
 use crate::spots::{self, Area, Arrange};
 use crate::store;
-use crate::{MainWindow, Mark, Pick, Status, Theme};
+use crate::{MainWindow, Mark, Pick, Status, Theme, Worn};
 use slint::{ComponentHandle, Image, ModelRc, SharedString, Timer, TimerMode, VecModel, Weak};
 use std::cell::RefCell;
 use std::time::Duration;
@@ -38,39 +38,6 @@ const SMALLEST: f32 = 0.10;
 const LARGEST: f32 = 0.50;
 /// Settings are written once the user stops changing them.
 const SAVE_AFTER: Duration = Duration::from_millis(800);
-const REST_FRAME: Duration = Duration::from_millis(75);
-
-macro_rules! rest_frames {
-    ($($n:literal)*) => { [$(include_bytes!(concat!("../../design/v3/rest/", $n, ".jpg")).as_slice()),*] };
-}
-/// The two mascots, shown only while there are no cameras. 0 to 10: they lean their heads to
-/// each other; 11, 12: she closes her eyes (at 0); 13, 14: he does (at 10).
-static REST: [&[u8]; 15] = rest_frames!(
-    "00" "01" "02" "03" "04" "05" "06" "07" "08" "09" "10" "11" "12" "13" "14"
-);
-/// How long they rest at either end, in frames, and when the blink begins.
-const REST_PAUSE: usize = 30;
-const REST_BLINK: usize = 12;
-/// Length of the whole movement in frames.
-const REST_CYCLE: usize = 2 * (REST_PAUSE + LEAN);
-const LEAN: usize = 10;
-
-/// The picture at a frame of the movement: rest and blink, lean, rest and blink, lean back.
-fn rest_at(frame: usize) -> usize {
-    let half = REST_PAUSE + LEAN;
-    let (back, at) = (frame / half % 2 == 1, frame % half);
-    let end = if back { LEAN } else { 0 };
-    let lids = if back { 13 } else { 11 };
-    match at {
-        REST_BLINK => lids,
-        a if a == REST_BLINK + 1 || a == REST_BLINK + 2 => lids + 1,
-        a if a == REST_BLINK + 3 => lids,
-        a if a < REST_PAUSE => end,
-        a if back => LEAN - (a - REST_PAUSE),
-        a => a - REST_PAUSE,
-    }
-}
-
 struct App {
     ui: Weak<MainWindow>,
     pilot: Pilot,
@@ -95,9 +62,6 @@ struct App {
     /// "Not now" was the answer to restarting Discord.
     later: bool,
     save_timer: Timer,
-    rest_timer: Timer,
-    rest: Vec<Image>,
-    rest_at: usize,
 }
 
 thread_local! {
@@ -376,51 +340,11 @@ impl App {
         self.show_people(ui);
     }
 
-    /// The mascots move only while the window shows them; otherwise the pictures are dropped.
-    fn rest(&mut self, ui: &MainWindow) {
-        let wanted = ui.window().is_visible() && self.cards.is_empty() && ui.get_page() == 0;
-        if !wanted {
-            self.rest_timer.stop();
-            self.rest = Vec::new();
-            if !self.cards.is_empty() {
-                ui.set_resting(Image::default());
-            }
-            return;
-        }
-        if self.rest_timer.running() {
-            return;
-        }
-        if self.still_picture() {
-            ui.set_resting(rest_picture(0, ui.get_scale()));
-            return;
-        }
-        if self.rest.is_empty() {
-            let scale = ui.get_scale();
-            self.rest = (0..REST.len()).map(|n| rest_picture(n, scale)).collect();
-        }
-        ui.set_resting(self.rest[rest_at(self.rest_at)].clone());
-        self.rest_timer.start(TimerMode::Repeated, REST_FRAME, || {
-            with(|app, ui| {
-                if app.rest.is_empty() || ui.get_page() != 0 || ui.window().is_minimized() {
-                    return;
-                }
-                let before = rest_at(app.rest_at);
-                app.rest_at = (app.rest_at + 1) % REST_CYCLE;
-                let now = rest_at(app.rest_at);
-                // Nothing is painted while they stand still.
-                if now != before {
-                    ui.set_resting(app.rest[now].clone());
-                }
-            });
-        });
-    }
-
     fn open(&mut self, ui: &MainWindow) {
         self.apply_theme(ui);
         let _ = ui.show();
         ui.window().set_minimized(false);
         ui.window().with_winit_focus();
-        self.rest(ui);
     }
 
     fn set_clicks(&mut self, ui: &MainWindow, on: bool) {
@@ -455,7 +379,6 @@ impl App {
                     ui.set_auto_show(true);
                     self.save_soon();
                 }
-                self.rest(ui);
             }
             Update::Cards(slots) => {
                 // "Participant 2" is the second card, whatever its slot; a new set starts over.
@@ -463,7 +386,6 @@ impl App {
                 ui.set_chosen(-1);
                 self.show_people(ui);
                 self.show_choices(ui);
-                self.rest(ui);
             }
             Update::Moved { slot, bounds } => {
                 if let Some(s) = self.spots.get_mut(slot) {
@@ -591,12 +513,6 @@ fn window_name(lang: Lang, c: &SourceCandidate) -> String {
     format!("{name}, {} × {}", c.size.0, c.size.1)
 }
 
-/// Picture `n` of the mascots for the width of the window at this screen scale.
-pub fn rest_picture(n: usize, scale: f32) -> Image {
-    let image = Image::load_from_data(REST[n % REST.len()], Some("jpg")).unwrap_or_default();
-    shrink(image, 360.0 * scale)
-}
-
 /// Averages pixels down to `width`. The window draws pictures without smoothing them, so a
 /// picture that is larger than its place would get ragged edges.
 fn shrink(image: Image, width: f32) -> Image {
@@ -684,6 +600,16 @@ pub fn fill_pickers(ui: &MainWindow, lang: Lang) {
         v.extend(items[1..].iter().zip(art).map(|(i, a)| pick(i.label, a)));
         ModelRc::new(VecModel::from(v))
     };
+    // What the cards on the start screen wear.
+    let worn = |png: &[u8], width: f32| {
+        let image = Image::load_from_data(png, Some("png")).unwrap_or_default();
+        shrink(image, width * ui.get_scale())
+    };
+    ui.set_worn(Worn {
+        ears: worn(include_bytes!("../../design/v3/art/cat.png"), 96.0),
+        bow: worn(include_bytes!("../../design/v3/art/bow.png"), 56.0),
+        heart: worn(include_bytes!("../../design/v3/art/heart.png"), 38.0),
+    });
     ui.set_frames(model(FRAMES, &frames));
     ui.set_masks(model(MASKS, &masks));
 }
@@ -779,9 +705,6 @@ pub fn run() -> Result<(), slint::PlatformError> {
         marks,
         later: false,
         save_timer: Timer::default(),
-        rest_timer: Timer::default(),
-        rest: Vec::new(),
-        rest_at: 0,
     };
     app.register_hotkeys();
     if app.settings.autostart {
@@ -810,14 +733,10 @@ pub fn run() -> Result<(), slint::PlatformError> {
             let _ = slint::quit_event_loop();
         }
         // Hidden: the cards stay, the tray icon brings the window back.
-        Timer::single_shot(Duration::ZERO, || {
-            with(|app, ui| app.rest(ui));
-        });
         slint::CloseRequestResponse::HideWindow
     });
     if !quiet {
         ui.show()?;
-        with(|app, ui| app.rest(ui));
     }
     let r = slint::run_event_loop_until_quit();
     // Cards and capture end before the window system does.
@@ -833,9 +752,6 @@ fn connect(ui: &MainWindow) {
         Timer::single_shot(Duration::ZERO, || {
             with(|a, ui| {
                 fill_pickers(ui, a.lang);
-                a.rest_timer.stop();
-                a.rest = Vec::new();
-                a.rest(ui);
             });
         });
     });
@@ -1070,27 +986,4 @@ fn connect(ui: &MainWindow) {
             ui.set_page(0);
         });
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_mascots_move_without_a_jump() {
-        let all: Vec<usize> = (0..REST_CYCLE).map(rest_at).collect();
-        let place = |i: usize| match i {
-            11 | 12 => 0,
-            13 | 14 => LEAN,
-            i => i,
-        };
-        for (i, &a) in all.iter().enumerate() {
-            let b = all[(i + 1) % all.len()];
-            assert!(place(a).abs_diff(place(b)) <= 1, "{a} then {b}");
-        }
-        assert!((0..REST.len()).all(|i| all.contains(&i)));
-        // Most of the time they stand still.
-        let changes = all.windows(2).filter(|w| w[0] != w[1]).count();
-        assert!(changes * 2 < all.len());
-    }
 }
