@@ -40,88 +40,90 @@ macro_rules! strings {
 }
 
 strings! {
-    set_nav_home, "nav-home", "Главная", "Home";
-    set_nav_sources, "nav-sources", "Источники", "Sources";
-    set_nav_settings, "nav-settings", "Настройки", "Settings";
-    set_nav_about, "nav-about", "О программе", "About";
-
-    set_state_idle, "state-idle", "Не выбрано", "Nothing selected";
-    set_state_ready, "state-ready", "Готово", "Ready";
-    set_state_live, "state-live", "Идёт показ", "Live";
-    set_state_paused, "state-paused", "Пауза", "Paused";
-    set_state_lost, "state-lost", "Окно потеряно", "Window lost";
-    set_state_grabbing, "state-grabbing", "Получаем кадр…", "Grabbing a frame…";
-    set_source_none, "source-none", "Окно не выбрано", "No window selected";
-
-    set_home_title, "home-title", "Together", "Together";
-    set_home_subtitle, "home-subtitle", "Плитки участников звонка как отдельные карточки на рабочем столе.", "Call participant tiles as separate cards on your desktop.";
-    set_home_step_1, "home-step-1", "Откройте звонок и выберите его окно на странице «Источники».", "Open your call and pick its window on the Sources page.";
-    set_home_step_2, "home-step-2", "Обведите мышью плитки участников на снимке окна.", "Drag a rectangle around each participant tile on the snapshot.";
-    set_home_step_3, "home-step-3", "Нажмите «Показать карточки» и расставьте их где удобно.", "Press Show cards and arrange them wherever you like.";
-    set_go_sources, "go-sources", "Выбрать окно", "Choose window";
-    set_cards_title, "cards-title", "Карточки", "Cards";
-    set_cards_none, "cards-none", "Карточки не показаны", "Cards are hidden";
-    set_cards_count, "cards-count", "Карточек", "Cards";
-    set_show_cards, "show-cards", "Показать карточки", "Show cards";
-    set_hide_cards, "hide-cards", "Скрыть карточки", "Hide cards";
-    set_click_through_title, "click-through-title", "Сквозные клики", "Click-through";
-    set_click_through_desc, "click-through-desc", "Клики проходят сквозь карточки в окна под ними.", "Clicks pass through the cards to the windows below.";
-    set_click_through_warn_title, "click-through-warn-title", "Карточки не принимают клики", "Cards ignore the mouse";
-    set_click_through_warn_body, "click-through-warn-body", "Чтобы вернуть управление, нажмите {hotkey} или выключите переключатель.", "To get control back press {hotkey} or switch this off.";
-    set_paused_title, "paused-title", "Показ на паузе", "Capture is paused";
-    set_paused_body, "paused-body", "Окно свёрнуто или не отдаёт кадры. Разверните его, и карточки оживут.", "The window is minimized or sends no frames. Restore it and the cards resume.";
-    set_lost_title, "lost-title", "Окно закрыто", "Window closed";
-    set_lost_body, "lost-body", "Выберите окно звонка заново на странице «Источники».", "Pick the call window again on the Sources page.";
-
-    set_sources_title, "sources-title", "Источники", "Sources";
-    set_sources_subtitle, "sources-subtitle", "Выберите окно звонка и отметьте участников.", "Pick the call window and mark the participants.";
-    set_windows_header, "windows-header", "Окна", "Windows";
-    set_refresh_list, "refresh-list", "Обновить список", "Refresh list";
-    set_no_windows, "no-windows", "Подходящих окон нет", "No suitable windows";
-    set_kind_discord, "kind-discord", "Discord", "Discord";
-    set_kind_telegram, "kind-telegram", "Telegram", "Telegram";
-    set_kind_browser, "kind-browser", "Браузер", "Browser";
-    set_kind_other, "kind-other", "Другое", "Other";
-    set_regions_header, "regions-header", "Участники", "Participants";
-    set_regions_hint, "regions-hint", "Обведите плитку участника мышью. Можно до 8 областей.", "Drag around a participant tile. Up to 8 regions.";
-    set_preview_empty, "preview-empty", "Выберите окно слева, и здесь появится его снимок.", "Pick a window on the left to see its snapshot here.";
-    set_refresh_still, "refresh-still", "Обновить снимок", "Refresh snapshot";
-    set_remove_region, "remove-region", "Удалить область", "Remove region";
-    set_participant, "participant", "Участник", "Participant";
-    set_privacy_note, "privacy-note", "Снимок хранится только в памяти и не сохраняется на диск.", "The snapshot stays in memory and is never saved to disk.";
-
-    set_notice_grab_failed, "notice-grab-failed", "Не удалось получить кадр окна. Проверьте, что оно не свёрнуто, и обновите снимок.", "Could not get a frame from the window. Make sure it is not minimized and refresh the snapshot.";
-    set_notice_minimized, "notice-minimized", "Окно свёрнуто, показ на паузе.", "The window is minimized, capture is paused.";
-    set_notice_start_failed, "notice-start-failed", "Не удалось начать захват окна.", "Could not start capturing the window.";
-    set_notice_need_region, "notice-need-region", "Сначала отметьте хотя бы одного участника.", "Mark at least one participant first.";
-    set_notice_need_source, "notice-need-source", "Сначала выберите окно.", "Pick a window first.";
-    set_notice_overlay_failed, "notice-overlay-failed", "Не удалось создать карточки.", "Could not create the cards.";
-    set_notice_window_gone, "notice-window-gone", "Окно закрыто или недоступно. Карточки скрыты.", "The window was closed or is unavailable. Cards are hidden.";
-    set_notice_hotkey_failed, "notice-hotkey-failed", "Не удалось зарегистрировать глобальное сочетание клавиш для выхода из сквозных кликов, поэтому они недоступны. Возможно, оно занято другим приложением.", "Could not register the global shortcut that leaves click-through, so click-through is unavailable. Another app may be using it.";
-    set_close_notice, "close-notice", "Закрыть", "Dismiss";
-    set_notice_title, "notice-title", "Внимание", "Heads up";
-
-    set_settings_title, "settings-title", "Настройки", "Settings";
-    set_settings_subtitle, "settings-subtitle", "Язык, тема и анимации.", "Language, theme and motion.";
-    set_language, "language", "Язык", "Language";
-    set_language_desc, "language-desc", "Язык интерфейса.", "Interface language.";
-    set_lang_ru, "lang-ru", "Русский", "Русский";
-    set_lang_en, "lang-en", "English", "English";
+    set_idle, "idle", "Начните звонок с камерами", "Start a call with cameras on";
+    set_idle_hint, "idle-hint", "Together найдёт его и покажет вас поверх любых окон. Дальше будет делать это сам, отключить можно в настройках.", "Together finds it and shows you on top of any window. From then on it does this by itself; you can turn that off in the settings.";
+    set_looking, "looking", "Ищу звонок", "Looking for the call";
+    set_looking_hint, "looking-hint", "Обычно хватает пары секунд.", "It usually takes a couple of seconds.";
+    set_no_call, "no-call", "Жду звонок", "Waiting for a call";
+    set_no_call_hint, "no-call-hint", "Откройте Discord или Telegram, дальше всё само.", "Open Discord or Telegram, the rest is automatic.";
+    set_no_cameras, "no-cameras", "Камер пока не видно", "No cameras yet";
+    set_no_cameras_hint, "no-cameras-hint", "Включите камеру в звонке. Уже включена? Обведите её сами.", "Turn a camera on in the call. Already on? Mark it yourself.";
+    set_minimized, "minimized", "Окно звонка свёрнуто", "The call window is minimized";
+    set_minimized_hint, "minimized-hint", "Разверните его: свёрнутое окно не отдаёт видео.", "Restore it: a minimized window gives no video.";
+    set_frozen, "frozen", "Видео остановилось", "The video stopped";
+    set_frozen_hint, "frozen-hint", "Окно звонка полностью закрыто. Оставьте на виду хотя бы его край.", "The call window is fully covered. Keep at least an edge of it visible.";
+    set_failed, "failed", "Не получилось вывести картинку", "The picture could not be shown";
+    set_failed_hint, "failed-hint", "Пробую ещё раз. Если не пройдёт, обновите драйвер видеокарты.", "Trying again. If it keeps failing, update the graphics driver.";
+    set_live, "live", "Камеры на экране", "Cameras are on screen";
+    set_show, "show", "Показать камеры", "Show the cameras";
+    set_cancel, "cancel", "Отмена", "Cancel";
+    set_hide, "hide", "Убрать с экрана", "Take off the screen";
+    set_settings, "settings", "Настройки", "Settings";
+    set_back, "back", "Назад", "Back";
+    set_person, "person", "Участник", "Participant";
+    set_everyone, "everyone", "Всем", "Everyone";
+    set_shape, "shape", "Форма", "Shape";
+    set_frame, "frame", "Украшение", "Decoration";
+    set_mask, "mask", "Маска", "Mask";
+    set_size, "size", "Размер", "Size";
+    set_place, "place", "Расставить", "Arrange";
+    set_none, "none", "Без украшений", "None";
+    set_shape_soft, "shape-soft", "Скруглённая", "Rounded";
+    set_shape_circle, "shape-circle", "Круг", "Circle";
+    set_shape_heart, "shape-heart", "Сердце", "Heart";
+    set_shape_straight, "shape-straight", "Прямая", "Straight";
+    set_frame_bow, "frame-bow", "Бант", "Bow";
+    set_frame_cherry, "frame-cherry", "Вишня", "Cherry";
+    set_frame_hearts, "frame-hearts", "Сердечки", "Hearts";
+    set_frame_night, "frame-night", "Луна и звёзды", "Moon and stars";
+    set_frame_cat, "frame-cat", "Кошачьи уши", "Cat ears";
+    set_mask_cat, "mask-cat", "Котик", "Cat";
+    set_mask_bunny, "mask-bunny", "Зайчик", "Bunny";
+    set_mask_glasses, "mask-glasses", "Очки", "Glasses";
+    set_mask_stache, "mask-stache", "Усы", "Moustache";
+    set_mask_crown, "mask-crown", "Корона", "Crown";
+    set_place_corners, "place-corners", "По углам", "In the corners";
+    set_place_right, "place-right", "Справа", "On the right";
+    set_place_left, "place-left", "Слева", "On the left";
+    set_place_top, "place-top", "Сверху", "At the top";
+    set_clicks, "clicks", "Пропускать клики", "Let clicks through";
+    set_clicks_hint, "clicks-hint", "Карточки не мешают мыши. Включить и выключить: {hotkey}", "Cards do not catch the mouse. Turn on and off: {hotkey}";
+    set_clicks_no_key, "clicks-no-key", "Сочетание для выхода занято другой программой.", "Another program uses the hotkey to leave this mode.";
+    set_auto, "auto", "Показывать автоматически", "Show cameras automatically";
+    set_auto_hint, "auto-hint", "Как только начнётся звонок.", "As soon as a call starts.";
+    set_autostart, "autostart", "Запускать вместе с Windows", "Start with Windows";
+    set_subtitles, "subtitles", "Не закрывать субтитры", "Keep subtitles clear";
+    set_subtitles_hint, "subtitles-hint", "Карточки не заходят в низ экрана.", "Cards stay out of the bottom of the screen.";
+    set_private, "private", "Скрыть на демонстрации экрана", "Hide from screen sharing";
+    set_private_hint, "private-hint", "Карточки не попадут в трансляцию и запись.", "Cards stay out of streams and recordings.";
+    set_smooth, "smooth", "Плавность", "Smoothness";
+    set_smooth_eco, "smooth-eco", "15 к/с", "15 fps";
+    set_smooth_normal, "smooth-normal", "30 к/с", "30 fps";
+    set_smooth_high, "smooth-high", "60 к/с", "60 fps";
     set_theme, "theme", "Тема", "Theme";
-    set_theme_desc, "theme-desc", "Системная тема читается при запуске и при выборе.", "The system theme is read at start and when selected.";
     set_theme_system, "theme-system", "Системная", "System";
-    set_theme_dark, "theme-dark", "Тёмная", "Dark";
     set_theme_light, "theme-light", "Светлая", "Light";
-    set_reduce_motion, "reduce-motion", "Меньше анимации", "Reduce motion";
-    set_reduce_motion_desc, "reduce-motion-desc", "Отключает плавные переходы в окне управления.", "Turns off smooth transitions in this window.";
-
-    set_about_title, "about-title", "О программе", "About";
-    set_about_version, "about-version", "Версия", "Version";
-    set_about_tagline, "about-tagline", "Together обеспечивает пользовательский опыт.", "Together provides the user experience.";
-    set_about_licenses, "about-licenses", "Лицензии", "Licenses";
-    set_about_slint, "about-slint", "Slint, Royalty-free 2.0", "Slint, Royalty-free 2.0";
-    set_about_privacy_title, "about-privacy-title", "Приватность", "Privacy";
-    set_about_privacy_body, "about-privacy-body", "Together захватывает только выбранное вами окно, ничего не отправляет в сеть и не записывает кадры на диск. Доступ к микрофону и камере не нужен.", "Together captures only the window you pick, sends nothing over the network and never writes frames to disk. It does not need microphone or camera access.";
+    set_theme_dark, "theme-dark", "Тёмная", "Dark";
+    set_language, "language", "Язык", "Language";
+    set_language_system, "language-system", "Системный", "System";
+    set_language_ru, "language-ru", "Русский", "Русский";
+    set_language_en, "language-en", "English", "English";
+    set_source, "source", "Другое окно звонка", "Another call window";
+    set_source_hint, "source-hint", "Например, браузер.", "A browser, for example.";
+    set_source_pick, "source-pick", "Выбрать", "Choose";
+    set_source_title, "source-title", "Где идёт звонок?", "Where is the call?";
+    set_source_empty, "source-empty", "Подходящих окон нет. Откройте звонок и вернитесь сюда.", "No suitable windows. Open the call and come back.";
+    set_browser, "browser", "Браузер", "Browser";
+    set_marks, "marks", "Камеры нашлись неверно", "Wrong cameras found";
+    set_marks_hint, "marks-hint", "Обведите их на снимке звонка.", "Mark them on a picture of the call.";
+    set_mark, "mark", "Обвести", "Mark";
+    set_mark_auto, "mark-auto", "Искать автоматически", "Find automatically";
+    set_mark_title, "mark-title", "Обведите камеры", "Mark the cameras";
+    set_mark_hint, "mark-hint", "Проведите мышью по каждой. Лишнюю нажмите, чтобы убрать.", "Drag over each one. Click a mark to remove it.";
+    set_mark_empty, "mark-empty", "Снимка нет. Откройте окно звонка и попробуйте ещё раз.", "No picture. Open the call window and try again.";
+    set_done, "done", "Готово", "Done";
+    set_about, "about", "Together смотрит только на окно звонка. Кадры не сохраняются и никуда не отправляются. Микрофон и камера не нужны.", "Together looks only at the call window. Frames are never saved or sent. It does not use your microphone or camera.";
+    set_licences, "licences", "Шрифт Onest (OFL 1.1), значки Lucide (ISC), поиск лиц YuNet (BSD-3-Clause, © 2015-2019 Shiqi Yu).", "Onest font (OFL 1.1), Lucide icons (ISC), YuNet face detection (BSD-3-Clause, © 2015-2019 Shiqi Yu).";
 }
 
 /// All keys with both translations.
@@ -145,4 +147,15 @@ pub fn apply_with_hotkey(ui: &MainWindow, lang: Lang, hotkey: Option<&str>) {
         };
         set(&tr, SharedString::from(text.replace("{hotkey}", hk)));
     }
+}
+
+/// One string by key, for text outside the window (tray) and for model labels.
+pub fn text(lang: Lang, key: &str) -> &'static str {
+    TABLE
+        .iter()
+        .find(|e| e.key == key)
+        .map_or("", |e| match lang {
+            Lang::Ru => e.ru,
+            Lang::En => e.en,
+        })
 }
