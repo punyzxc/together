@@ -6,7 +6,7 @@
 use crate::decor::{self, Wardrobe, FRAMES, MASKS};
 use crate::i18n::{self, Lang};
 use crate::pilot::{Cmd, Outfit, Pilot, Prefs, State, Update};
-use crate::spots::{Area, Arrange};
+use crate::spots::{self, Area, Arrange};
 use crate::store;
 use crate::{MainWindow, Mark, Pick, Status, Theme};
 use slint::{ComponentHandle, Image, ModelRc, SharedString, Timer, TimerMode, VecModel, Weak};
@@ -26,7 +26,7 @@ use together_system::{
 use windows::core::BOOL;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MonitorFromRect, MONITORINFO, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY,
+    GetMonitorInfoW, MonitorFromRect, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
@@ -56,7 +56,8 @@ struct App {
     state: State,
     /// The cameras have never been shown yet.
     new: bool,
-    cards: usize,
+    /// Slots of the cards on the screen.
+    cards: Vec<usize>,
     /// Card height as a fraction of the screen.
     size: f32,
     arrange: Arrange,
@@ -163,12 +164,6 @@ fn screen_of(ui: &MainWindow) -> Area {
     }
 }
 
-fn on_a_screen(b: &CardBounds) -> bool {
-    let r = rect(b.x, b.y, b.width as i32, b.height as i32);
-    // SAFETY: valid rectangle.
-    !unsafe { MonitorFromRect(&r, MONITOR_DEFAULTTONULL) }.is_invalid()
-}
-
 /// Started by Windows together with the session, not by the user.
 fn just_logged_in() -> bool {
     // SAFETY: no preconditions.
@@ -269,13 +264,25 @@ impl App {
 
     /// The slots the pickers change: the chosen person or everyone.
     fn targets(&self, ui: &MainWindow) -> std::ops::Range<usize> {
-        match usize::try_from(ui.get_chosen()) {
-            Ok(i) if i < self.settings.cards.len() && self.cards > 1 => i..i + 1,
+        let picked = usize::try_from(ui.get_chosen()).ok();
+        match picked.and_then(|i| self.cards.get(i)) {
+            Some(&slot) if self.cards.len() > 1 => slot..slot + 1,
             _ => 0..self.settings.cards.len(),
         }
     }
 
     // ------------------------------------------------------------ window
+
+    fn show_people(&self, ui: &MainWindow) {
+        let n = self.cards.len();
+        let mut names = vec![i18n::text(self.lang, "everyone").into()];
+        names.extend((1..=n).map(|i| match n {
+            0..=2 => slint::format!("{} {i}", i18n::text(self.lang, "person")),
+            _ => slint::format!("{i}"),
+        }));
+        ui.set_people(ModelRc::new(VecModel::from(names)));
+        ui.set_cards(n as i32);
+    }
 
     fn show_choices(&self, ui: &MainWindow) {
         let s = &self.settings;
@@ -337,15 +344,16 @@ impl App {
         let key = self.settings.hotkeys.toggle_click_through.clone();
         i18n::apply_with_hotkey(ui, self.lang, Some(&key));
         fill_pickers(ui, self.lang);
+        self.show_people(ui);
     }
 
     /// The mascots move only while the window shows them; otherwise the pictures are dropped.
     fn rest(&mut self, ui: &MainWindow) {
-        let wanted = ui.window().is_visible() && self.cards == 0 && ui.get_page() == 0;
+        let wanted = ui.window().is_visible() && self.cards.is_empty() && ui.get_page() == 0;
         if !wanted {
             self.rest_timer.stop();
             self.rest = Vec::new();
-            if self.cards > 0 {
+            if !self.cards.is_empty() {
                 ui.set_resting(Image::default());
             }
             return;
@@ -421,23 +429,17 @@ impl App {
                 }
                 self.rest(ui);
             }
-            Update::Cards(n) => {
-                self.cards = n;
-                if n < 2 {
-                    ui.set_chosen(-1);
-                }
-                ui.set_cards(n as i32);
+            Update::Cards(slots) => {
+                // "Participant 2" is the second card, whatever its slot; a new set starts over.
+                self.cards = slots;
+                ui.set_chosen(-1);
+                self.show_people(ui);
                 self.show_choices(ui);
                 self.rest(ui);
             }
             Update::Moved { slot, bounds } => {
                 if let Some(s) = self.spots.get_mut(slot) {
                     *s = Some(bounds);
-                }
-                if slot == 0 {
-                    let shape = self.settings.cards[0].appearance.shape;
-                    self.size = store::fraction(shape, bounds.height, screen_of(ui));
-                    ui.set_size(slider_of(self.size));
                 }
                 self.save_soon();
             }
@@ -681,7 +683,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let area = screen_of(&ui);
     let spots: Vec<_> = store::spots(&settings)
         .into_iter()
-        .map(|b| b.filter(on_a_screen))
+        .map(|b| b.filter(|b| spots::reachable(b, area)))
         .collect();
     let size = store::size(&settings, area).unwrap_or(0.2);
     let marks = store::marks(&settings);
@@ -736,7 +738,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         wardrobe: Wardrobe::default(),
         state: State::Off,
         new,
-        cards: 0,
+        cards: Vec::new(),
         size,
         arrange: Arrange::Corners,
         spots,
@@ -788,8 +790,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
     }
     let r = slint::run_event_loop_until_quit();
     // Cards and capture end before the window system does.
-    let app = APP.with(|a| a.borrow_mut().take());
-    drop(app);
+    if let Some(mut app) = APP.with(|a| a.borrow_mut().take()) {
+        app.save();
+    }
     r
 }
 

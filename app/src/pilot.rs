@@ -6,7 +6,7 @@
 //! for a call it is woken by window events. While cards are shown it looks at the layout of the
 //! call every two seconds; faces are searched only for people who wear a mask.
 
-use crate::people::{People, MAX_PEOPLE};
+use crate::people::{print, People, MAX_PEOPLE};
 use crate::spots::{self, Area, Arrange};
 use std::collections::BTreeMap;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -17,8 +17,8 @@ use together_capture::discovery::{
     enumerate, SourceCandidate, SourceEvent, SourceKind, SourceWatcher,
 };
 use together_capture::{
-    CaptureConfig, CaptureError, CaptureEvent, CaptureSession, FreezeState, GpuDevice,
-    RegionSampler, SampleImage,
+    CaptureConfig, CaptureError, CaptureEvent, CaptureSession, FrameSnapshot, FreezeState,
+    GpuDevice, RegionSampler, SampleImage,
 };
 use together_core::{ContentSize, RegionRect, Shape, SourceState};
 use together_detect::{find_tiles, Face, FaceFinder, FaceTracker, FrameRef};
@@ -37,6 +37,8 @@ const EMPTY_LOOKS: u32 = 3;
 const TRY_OTHERS: Duration = Duration::from_secs(10);
 /// How long a new capture may take to deliver its first frame.
 const FIRST_FRAME: Duration = Duration::from_secs(2);
+/// While waiting for a call, window events wake the pilot; this is the net under them.
+const LOOK_RARE: Duration = Duration::from_secs(15);
 /// Restart after a graphics failure.
 const RETRY: Duration = Duration::from_secs(3);
 /// Longest side of the picture the layout is read from, and of a face picture.
@@ -117,8 +119,8 @@ pub enum Cmd {
 #[derive(Debug, Clone)]
 pub enum Update {
     State(State),
-    /// Number of cards on the screen.
-    Cards(usize),
+    /// The slots that have a card on the screen now, in order.
+    Cards(Vec<usize>),
     /// A card was put somewhere, by the user or by an arrangement.
     Moved {
         slot: usize,
@@ -242,11 +244,22 @@ struct Worker {
     next_id: u64,
     /// Windows already looked at in this round.
     tried: Vec<isize>,
+    /// A new call window appeared while the old one was minimized.
+    popped_out: bool,
 }
 
 fn is_minimized(hwnd: isize) -> bool {
     // SAFETY: query on a window handle value.
     unsafe { windows::Win32::UI::WindowsAndMessaging::IsIconic(HWND(hwnd as *mut _)).as_bool() }
+}
+
+/// The next window to look at: candidates come best first with "is minimized". A minimized one
+/// gives no picture, so it is taken only if nothing is open yet.
+fn choose(list: &[(isize, bool)], tried: &[isize], busy: bool) -> Option<isize> {
+    list.iter()
+        .filter(|(h, minimized)| !tried.contains(h) && !(busy && *minimized))
+        .min_by_key(|(_, minimized)| *minimized)
+        .map(|(h, _)| *h)
 }
 
 /// Only applications made for calls are looked at without being picked.
@@ -287,6 +300,7 @@ impl Worker {
             started: now,
             next_id: 1,
             tried: Vec::new(),
+            popped_out: false,
         }
     }
 
@@ -368,9 +382,11 @@ impl Worker {
             Cmd::Capture(id, ev) => self.capture_event(id, ev),
             Cmd::Source(SourceEvent::Added(c)) => {
                 // A new call window (for example a popped-out one) gets a look at once.
-                if self.on && automatic(&c) && self.people.is_empty() && self.picked.is_none() {
+                let idle = self.people.is_empty() || self.paused();
+                if self.on && automatic(&c) && idle && self.picked.is_none() {
                     self.tried.clear();
                     self.others_at = Instant::now();
+                    self.popped_out = true;
                     self.look_in(LOOK_SOON);
                 }
             }
@@ -404,6 +420,11 @@ impl Worker {
             self.state = s;
             (self.sink)(Update::State(s));
         }
+    }
+
+    fn paused(&self) -> bool {
+        let state = self.call.as_ref().map(|c| c.session.state());
+        state == Some(SourceState::Paused)
     }
 
     fn look_in(&mut self, d: Duration) {
@@ -448,10 +469,19 @@ impl Worker {
     fn restart_graphics(&mut self) {
         self.hang_up();
         self.gpu = None;
+        self.tried.clear();
         if self.on {
             self.set_state(State::Failed);
             self.look_in(RETRY);
         }
+    }
+
+    /// The cards report a lost device themselves; without cards nobody else would notice.
+    fn graphics_lost(&self) -> bool {
+        self.gpu.as_ref().is_some_and(|g| {
+            // SAFETY: a query on a live device.
+            unsafe { g.device.device().GetDeviceRemovedReason() }.is_err()
+        })
     }
 
     // ------------------------------------------------------------ the call
@@ -471,13 +501,16 @@ impl Worker {
         self.people.clear();
         self.face_at = None;
         if had {
-            (self.sink)(Update::Cards(0));
+            (self.sink)(Update::Cards(Vec::new()));
+        }
+        if matches!(self.state, State::Frozen | State::Minimized) {
+            self.set_state(State::Looking); // that was about the old window
         }
     }
 
-    /// Opens the best window that was not tried yet. False if there is none.
-    fn dial(&mut self) -> bool {
-        let list: Vec<isize> = match self.picked {
+    /// Windows a call may be in, best first, each with "is minimized".
+    fn candidates(&self) -> Vec<(isize, bool)> {
+        let list = match self.picked {
             Some(h) => vec![h],
             None => (self.finder)()
                 .iter()
@@ -485,17 +518,17 @@ impl Worker {
                 .map(|c| c.hwnd)
                 .collect(),
         };
+        list.into_iter().map(|h| (h, is_minimized(h))).collect()
+    }
+
+    /// Opens the best window that was not tried yet. False if there is none.
+    fn dial(&mut self) -> bool {
+        let list = self.candidates();
         if list.is_empty() {
             self.hang_up();
             return false;
         }
-        // Visible windows first; a minimized one gives no picture.
-        let next = list
-            .iter()
-            .filter(|h| !self.tried.contains(h))
-            .min_by_key(|h| is_minimized(**h))
-            .copied();
-        let Some(hwnd) = next else {
+        let Some(hwnd) = choose(&list, &self.tried, self.call.is_some()) else {
             return self.call.is_some();
         };
         self.tried.push(hwnd);
@@ -595,13 +628,8 @@ impl Worker {
             return None;
         }
         let g = self.gpu.as_mut()?;
-        g.layout.clear();
-        let full = RegionRect::FULL;
         let (w, h) = fit(size, LAYOUT_SIDE);
-        if !g.layout.request(&frame, full, w, h).ok()? {
-            return None;
-        }
-        let image = g.layout.wait(SAMPLE_WAIT).ok()??;
+        let image = sample(&mut g.layout, &frame, RegionRect::FULL, w, h)?;
         Some((frame.generation, image))
     }
 
@@ -609,20 +637,38 @@ impl Worker {
         if !self.on {
             return;
         }
+        if self.graphics_lost() {
+            return self.restart_graphics();
+        }
         if self.call.is_none() && !self.dial() {
             self.tried.clear();
             self.set_state(State::NoCall);
-            if self.watcher.is_none() {
-                self.look_in(LOOK_CALM); // no window events: ask again
-            }
-            return;
+            // There is a window that would not open: try again soon.
+            let calm = self.watcher.is_none() || !self.candidates().is_empty();
+            return self.look_in(if calm { LOOK_CALM } else { LOOK_RARE });
         }
         let Some(call) = &self.call else {
             return; // the next try is already planned
         };
         if call.session.state() == SourceState::Paused {
+            let current = call.hwnd;
             self.set_state(State::Minimized);
-            return; // the capture reports when the window is back
+            // The capture reports when the window is back. Meanwhile the call may go on in
+            // another window: a popped-out one, or one that was not looked at yet.
+            if self.picked.is_none() {
+                if self.others_at <= Instant::now() {
+                    self.others_at = Instant::now() + TRY_OTHERS;
+                    self.tried.clear();
+                }
+                if !self.tried.contains(&current) {
+                    self.tried.push(current);
+                }
+                if self.people.is_empty() || self.popped_out {
+                    self.dial();
+                }
+                self.popped_out = false;
+            }
+            return self.look_in(LOOK_CALM);
         }
         if let Some(fixed) = self.fixed.clone() {
             self.people.set_fixed(&fixed);
@@ -643,12 +689,16 @@ impl Worker {
         let same = generation == call.looked && !self.people.unsettled();
         if !same {
             if let Some((generation, img)) = self.sample_layout() {
-                let tiles = find_tiles(FrameRef {
+                let view = FrameRef {
                     width: img.width,
                     height: img.height,
                     stride: img.width as usize * 4,
                     bgra: &img.bgra,
-                });
+                };
+                let tiles: Vec<_> = find_tiles(view)
+                    .into_iter()
+                    .map(|t| (t, print(&view, t.region)))
+                    .collect();
                 if let Some(c) = &mut self.call {
                     c.looked = generation;
                 }
@@ -686,7 +736,13 @@ impl Worker {
                 self.tried.clear();
             }
         }
-        self.set_state(State::NoCameras);
+        // The most likely window is minimized: that is why nobody is seen.
+        let hidden = self.picked.is_none() && self.candidates().first().is_some_and(|c| c.1);
+        self.set_state(if hidden {
+            State::Minimized
+        } else {
+            State::NoCameras
+        });
         self.look_in(LOOK_CALM);
     }
 
@@ -737,7 +793,7 @@ impl Worker {
         }
         if changed {
             self.pace();
-            (self.sink)(Update::Cards(self.cards.len()));
+            (self.sink)(Update::Cards(self.cards.keys().copied().collect()));
         }
         if self.cards.is_empty() {
             if self.people.unsettled() {
@@ -775,10 +831,17 @@ impl Worker {
             .iter()
             .zip(auto)
             .map(|((slot, _), a)| {
-                (
-                    *slot,
-                    self.prefs.spots.get(*slot).copied().flatten().unwrap_or(a),
-                )
+                let saved = self.prefs.spots.get(*slot).copied().flatten();
+                let Some(b) = saved.filter(|b| spots::reachable(b, self.prefs.area)) else {
+                    return (*slot, a);
+                };
+                // The chosen height stays; the shape or the camera may be another one now.
+                let aspect = a.width as f32 / a.height.max(1) as f32;
+                let size = ((b.height as f32 * aspect).round() as u32, b.height);
+                if size.0.abs_diff(b.width) <= b.width / 50 {
+                    return (*slot, b);
+                }
+                (*slot, spots::around(&b, size, self.prefs.area))
             })
             .collect()
     }
@@ -879,9 +942,6 @@ impl Worker {
             }
             let _ = dress(card, p.outfits.get(*slot));
         }
-        if self.cards.is_empty() {
-            return;
-        }
         let resized = (old.size - p.size).abs() > f32::EPSILON
             || shape_aspect(old.look.shape) != shape_aspect(p.look.shape);
         if resized {
@@ -890,31 +950,24 @@ impl Worker {
         self.pace();
     }
 
-    /// New size or shape: every card grows or shrinks around its middle.
+    /// New size or shape: every card grows or shrinks around its middle, also the cards of
+    /// people whose camera is off now.
     fn resize(&mut self) {
         let area = self.prefs.area;
-        for (slot, card) in &self.cards {
-            let Some(b) = card.handle.bounds() else {
+        let slots = self.prefs.spots.len().max(MAX_PEOPLE);
+        for slot in 0..slots {
+            let card = self.cards.get(&slot);
+            let now = card.and_then(|c| c.handle.bounds());
+            let saved = self.prefs.spots.get(slot).copied().flatten();
+            let Some(b) = now.or(saved) else {
                 continue;
             };
-            let (w, h) = spots::size(area, self.prefs.size, self.card_aspect(card.region));
-            let x = b.x + (b.width as i32 - w as i32) / 2;
-            let y = b.y + (b.height as i32 - h as i32) / 2;
-            let inside = |v: i32, lo: i32, len: i32, side: i32| {
-                // Cards on another monitor stay there.
-                if v >= lo - side && v <= lo + len {
-                    v.clamp(lo, (lo + len - side).max(lo))
-                } else {
-                    v
-                }
+            let aspect = match card {
+                Some(c) => self.card_aspect(c.region),
+                None => shape_aspect(self.prefs.look.shape).unwrap_or(16.0 / 9.0),
             };
-            let bounds = CardBounds {
-                x: inside(x, area.x, area.w, w as i32),
-                y: inside(y, area.y, area.h, h as i32),
-                width: w,
-                height: h,
-            };
-            self.put(*slot, card, bounds);
+            let size = spots::size(area, self.prefs.size, aspect);
+            self.put(slot, spots::around(&b, size, area));
         }
     }
 
@@ -922,15 +975,24 @@ impl Worker {
         self.prefs.spots.clear();
         let people: Vec<_> = self.cards.iter().map(|(s, c)| (*s, c.region)).collect();
         for (slot, bounds) in self.free_spots(&people) {
-            if let Some(card) = self.cards.get(&slot) {
-                self.put(slot, card, bounds);
-            }
+            self.put(slot, bounds);
         }
     }
 
-    fn put(&self, slot: usize, card: &Card, bounds: CardBounds) {
-        let _ = card.handle.resize(bounds.width, bounds.height);
-        let _ = card.handle.move_to(bounds.x, bounds.y);
+    /// Moves the card of `slot`, if there is one, and remembers the place.
+    fn put(&mut self, slot: usize, bounds: CardBounds) {
+        if let Some(card) = self.cards.get(&slot) {
+            let _ = card.handle.resize(bounds.width, bounds.height);
+            let _ = card.handle.move_to(bounds.x, bounds.y);
+        }
+        self.placed(slot, bounds);
+    }
+
+    fn placed(&mut self, slot: usize, bounds: CardBounds) {
+        if self.prefs.spots.len() <= slot {
+            self.prefs.spots.resize(slot + 1, None);
+        }
+        self.prefs.spots[slot] = Some(bounds);
         (self.sink)(Update::Moved { slot, bounds });
     }
 
@@ -939,11 +1001,7 @@ impl Worker {
             OverlayEvent::Moved { card, bounds } => {
                 let slot = self.cards.iter().find(|(_, c)| c.handle.id() == card);
                 if let Some((&slot, _)) = slot {
-                    if self.prefs.spots.len() <= slot {
-                        self.prefs.spots.resize(slot + 1, None);
-                    }
-                    self.prefs.spots[slot] = Some(bounds);
-                    (self.sink)(Update::Moved { slot, bounds });
+                    self.placed(slot, bounds);
                 }
             }
             OverlayEvent::Activated { .. } | OverlayEvent::ContextMenu { .. } => {
@@ -978,27 +1036,40 @@ impl Worker {
                 } else {
                     (FACE_SIDE * aspect, FACE_SIDE)
                 };
-                g.faces.clear();
-                let asked = g.faces.request(&frame, card.region, w as u32, h as u32);
-                if !matches!(asked, Ok(true)) {
-                    continue;
-                }
-                let Ok(Some(img)) = g.faces.wait(SAMPLE_WAIT) else {
-                    continue;
-                };
-                let faces =
+                // Without a picture the tracker lets go of the mask in time.
+                let img = sample(&mut g.faces, &frame, card.region, w as u32, h as u32);
+                let faces = img.as_ref().map_or_else(Vec::new, |i| {
                     self.finder_net
-                        .find(&img.bgra, img.width, img.height, img.width as usize * 4);
+                        .find(&i.bgra, i.width, i.height, i.width as usize * 4)
+                });
                 let face = card.tracker.update(&faces, now);
                 let _ = card
                     .handle
-                    .set_face(face.map(|f| pose(&f, img.width, img.height)));
+                    .set_face(face.map(|f| pose(&f, w as u32, h as u32)));
             }
         }
         // Never more than about half of one core, however slow the computer is.
         self.face_at =
             Some(Instant::now() + rest.saturating_sub(begun.elapsed()).max(begun.elapsed()));
     }
+}
+
+/// One finished picture, or `None` if the graphics card did not deliver it in time.
+fn sample(
+    from: &mut RegionSampler,
+    frame: &FrameSnapshot,
+    region: RegionRect,
+    w: u32,
+    h: u32,
+) -> Option<SampleImage> {
+    let image = match from.request(frame, region, w, h) {
+        Ok(true) => from.wait(SAMPLE_WAIT).ok().flatten(),
+        _ => None,
+    };
+    if image.is_none() {
+        from.clear(); // the late picture belongs to nobody
+    }
+    image
 }
 
 fn dress(card: &mut Card, outfit: Option<&Outfit>) -> Result<(), OverlayError> {
@@ -1047,3 +1118,19 @@ pub fn pose(f: &Face, w: u32, h: u32) -> FacePose {
 }
 
 const _: () = assert!(MAX_PEOPLE <= 9);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_minimized_window_is_only_the_last_resort() {
+        let list = [(1, true), (2, false), (3, false)];
+        assert_eq!(choose(&list, &[], false), Some(2));
+        assert_eq!(choose(&list, &[2], false), Some(3));
+        assert_eq!(choose(&list, &[2, 3], false), Some(1));
+        // Watching something already: never leave it for a window without a picture.
+        assert_eq!(choose(&list, &[2, 3], true), None);
+        assert_eq!(choose(&[], &[], false), None);
+    }
+}

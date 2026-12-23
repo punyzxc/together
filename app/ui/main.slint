@@ -85,6 +85,7 @@ export component MainWindow inherits Window {
 
     in-out property <int> page: 0;           // 0 main, 1 settings, 2 marking, 3 call window
     in property <Status> status: Status.idle;
+    in property <[string]> people;           // "everyone" and one name per card
     in property <int> cards;                 // on the screen now
     in property <image> resting;             // picture shown while there are no cameras
 
@@ -197,7 +198,7 @@ export component MainWindow inherits Window {
             PickTile { tinted: true; label: Tr.shape-straight; picture: @image-url("../../design/v3/icons/straight.svg"); checked: root.shape == 3; clicked => { root.pick-shape(3); } }
         }
         if root.cards > 1 && root.status == Status.live: Segments {
-            items: root.cards == 2 ? [Tr.everyone, Tr.person + " 1", Tr.person + " 2"] : root.cards == 3 ? [Tr.everyone, "1", "2", "3"] : [Tr.everyone, "1", "2", "3", "4"];
+            items: root.people;
             current: root.chosen + 1;
             picked(i) => { root.chosen = i - 1; root.chosen-changed(); }
         }

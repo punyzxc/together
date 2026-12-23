@@ -11,6 +11,42 @@ pub struct Area {
     pub h: i32,
 }
 
+/// Is some of the card on a monitor (or in `area`)? Monitors come and go.
+pub fn reachable(b: &CardBounds, area: Area) -> bool {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Gdi::{MonitorFromRect, MONITOR_DEFAULTTONULL};
+    let r = RECT {
+        left: b.x,
+        top: b.y,
+        right: b.x + b.width as i32,
+        bottom: b.y + b.height as i32,
+    };
+    let inside = r.left < area.x + area.w
+        && r.right > area.x
+        && r.top < area.y + area.h
+        && r.bottom > area.y;
+    // SAFETY: valid rectangle.
+    inside || !unsafe { MonitorFromRect(&r, MONITOR_DEFAULTTONULL) }.is_invalid()
+}
+
+/// `size` around the middle of `b`, kept inside `area` unless the card is on another monitor.
+pub fn around(b: &CardBounds, size: (u32, u32), area: Area) -> CardBounds {
+    let (w, h) = (size.0 as i32, size.1 as i32);
+    let inside = |v: i32, lo: i32, len: i32, side: i32| {
+        if v >= lo - side && v <= lo + len {
+            v.clamp(lo, (lo + len - side).max(lo))
+        } else {
+            v
+        }
+    };
+    CardBounds {
+        x: inside(b.x + (b.width as i32 - w) / 2, area.x, area.w, w),
+        y: inside(b.y + (b.height as i32 - h) / 2, area.y, area.h, h),
+        width: size.0,
+        height: size.1,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Arrange {
     /// Left and right bottom corners.

@@ -87,6 +87,11 @@ fn every_state_renders_in_both_languages_and_themes() {
                 shot(&ui, &format!("{l}-{t}-{name}"), 1.0);
             }
             ui.set_status(Status::Live);
+            ui.set_people(ModelRc::new(VecModel::from(
+                ["everyone", "person", "person"]
+                    .map(|k| i18n::text(lang, k).into())
+                    .to_vec(),
+            )));
             ui.set_cards(2);
             ui.set_frame(1);
             ui.set_mask(3);
