@@ -102,6 +102,7 @@ export component MainWindow inherits Window {
     in property <bool> auto-show;
     in property <bool> autostart;
     in property <bool> subtitles: true;
+    in property <bool> alive: true;
     in property <bool> private-cards: true;
     in property <int> smooth: 1;
     in property <int> theme-mode;
@@ -126,6 +127,7 @@ export component MainWindow inherits Window {
     callback set-auto-show(bool);
     callback set-autostart(bool);
     callback set-subtitles(bool);
+    callback set-alive-mode(bool);
     callback set-private(bool);
     callback set-smooth(int);
     callback set-theme(int);
@@ -233,6 +235,7 @@ export component MainWindow inherits Window {
                 padding-left: Theme.gutter; padding-right: Theme.gutter; padding-bottom: Theme.gutter;
                 SwitchRow { title: Tr.auto; hint: Tr.auto-hint; on: root.auto-show; flipped(v) => { root.set-auto-show(v); } }
                 SwitchRow { title: Tr.autostart; on: root.autostart; flipped(v) => { root.set-autostart(v); } }
+                SwitchRow { title: Tr.alive; hint: Tr.alive-hint; on: root.alive; flipped(v) => { root.set-alive-mode(v); } }
                 SwitchRow { title: Tr.clicks; hint: root.has-hotkey ? Tr.clicks-hint : Tr.clicks-no-key; enabled: root.has-hotkey; on: root.clicks; flipped(v) => { root.set-clicks(v); } }
                 SwitchRow { title: Tr.subtitles; hint: Tr.subtitles-hint; on: root.subtitles; flipped(v) => { root.set-subtitles(v); } }
                 SwitchRow { title: Tr.private; hint: Tr.private-hint; on: root.private-cards; flipped(v) => { root.set-private(v); } }

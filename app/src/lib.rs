@@ -3,6 +3,7 @@
 //! [`pilot`] does the work on its own thread; [`app`] is the window, tray and settings around it.
 
 pub mod app;
+pub mod aside;
 pub mod decor;
 pub mod i18n;
 pub mod people;

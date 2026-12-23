@@ -39,6 +39,7 @@ fn the_pilot_follows_a_call_without_help() {
         area,
         subtitles: true,
         hide_from_capture: true,
+        keep_call_alive: false,
         click_through: false,
     };
     let pilot =

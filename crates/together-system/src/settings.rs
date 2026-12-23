@@ -93,6 +93,13 @@ pub struct Ui {
     /// All cards share one look.
     pub same_look: bool,
     pub reduce_motion: ReduceMotion,
+    /// Move a covered call window to the edge of the screen so that it keeps drawing.
+    #[serde(default = "yes")]
+    pub keep_call_alive: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Default for Ui {
@@ -102,6 +109,7 @@ impl Default for Ui {
             subtitle_space: true,
             same_look: true,
             reduce_motion: ReduceMotion::System,
+            keep_call_alive: true,
         }
     }
 }

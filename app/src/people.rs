@@ -96,7 +96,11 @@ impl Person {
 }
 
 #[derive(Debug, Default)]
-pub struct People(Vec<Person>);
+pub struct People {
+    list: Vec<Person>,
+    /// The last look showed a tile without a picture: camera off, or not drawn now.
+    blank: bool,
+}
 
 fn overlap(a: RegionRect, b: RegionRect) -> f32 {
     let w = (a.x + a.w).min(b.x + b.w) - a.x.max(b.x);
@@ -117,25 +121,31 @@ fn inside(a: RegionRect, b: RegionRect) -> f32 {
 impl People {
     /// The people who have a card now.
     pub fn shown(&self) -> impl Iterator<Item = &Person> {
-        self.0.iter().filter(|p| p.confirmed())
+        self.list.iter().filter(|p| p.confirmed())
     }
 
     pub fn is_empty(&self) -> bool {
         self.shown().next().is_none()
     }
 
+    /// Is there a call in the window, as far as can be seen?
+    pub fn in_call(&self) -> bool {
+        !self.list.is_empty() || self.blank
+    }
+
     /// True while something is about to appear or disappear: look again soon.
     pub fn unsettled(&self) -> bool {
-        self.0.iter().any(|p| !p.confirmed() || p.missed > 0)
+        self.list.iter().any(|p| !p.confirmed() || p.missed > 0)
     }
 
     pub fn clear(&mut self) {
-        self.0.clear();
+        self.list.clear();
+        self.blank = false;
     }
 
     /// Regions marked by hand: taken as they are.
     pub fn set_fixed(&mut self, regions: &[RegionRect]) {
-        self.0 = regions
+        self.list = regions
             .iter()
             .take(MAX_PEOPLE)
             .enumerate()
@@ -159,7 +169,7 @@ impl People {
     ) {
         let mut tiles = find_tiles(*view);
         // Controls or a menu may cover the edge of a tile: whoever was there stays.
-        for p in self.0.iter().filter(|p| p.confirmed()) {
+        for p in self.list.iter().filter(|p| p.confirmed()) {
             let taken = tiles
                 .iter()
                 .any(|t| overlap(t.region, p.region) > 0.3 || inside(t.region, p.region) > 0.5);
@@ -176,6 +186,7 @@ impl People {
                 tiles.push(t);
             }
         }
+        self.blank = tiles.iter().any(|t| t.camera_off);
         let covered: f32 = tiles.iter().map(|t| t.region.w * t.region.h).sum();
         if covered < LITTLE {
             for region in pictures.find(*view, faces) {
@@ -192,7 +203,7 @@ impl People {
             .map(|t| (t, print(view, t.region)))
             .collect();
         self.update(&tiles);
-        for p in self.0.iter_mut().filter(|p| p.missed == 0) {
+        for p in self.list.iter_mut().filter(|p| p.missed == 0) {
             p.plain = plain(view, p.region);
         }
     }
@@ -207,7 +218,7 @@ impl People {
             .collect();
         let matched = self.pair(&tiles);
         let mut used = vec![false; tiles.len()];
-        for (p, tile) in self.0.iter_mut().zip(matched) {
+        for (p, tile) in self.list.iter_mut().zip(matched) {
             match tile {
                 Some(t) => {
                     used[t] = true;
@@ -218,12 +229,12 @@ impl People {
                 None => p.missed += 1,
             }
         }
-        self.0
+        self.list
             .retain(|p| p.missed < if p.confirmed() { MISSES } else { 1 });
         for ((region, print), _) in tiles.into_iter().zip(used).filter(|(_, used)| !used) {
-            let free = (0..MAX_PEOPLE).find(|s| self.0.iter().all(|p| p.slot != *s));
+            let free = (0..MAX_PEOPLE).find(|s| self.list.iter().all(|p| p.slot != *s));
             if let Some(slot) = free {
-                self.0.push(Person {
+                self.list.push(Person {
                     slot,
                     region,
                     print,
@@ -237,8 +248,8 @@ impl People {
 
     /// Which tile belongs to which person.
     fn pair(&self, tiles: &[(RegionRect, Print)]) -> Vec<Option<usize>> {
-        let over = |p: usize, t: usize| overlap(self.0[p].region, tiles[t].0);
-        let far = |p: usize, t: usize| difference(&self.0[p].print, &tiles[t].1);
+        let over = |p: usize, t: usize| overlap(self.list[p].region, tiles[t].0);
+        let far = |p: usize, t: usize| difference(&self.list[p].print, &tiles[t].1);
         // By place: the best overlap first, whoever moved keeps the reading order.
         let by_place = self.greedy(tiles.len(), |p, t| {
             let o = over(p, t);
@@ -265,12 +276,12 @@ impl People {
 
     /// Pairs people and tiles, the cheapest pair first.
     fn greedy(&self, tiles: usize, cost: impl Fn(usize, usize) -> f32) -> Vec<Option<usize>> {
-        let mut pairs: Vec<(f32, usize, usize)> = (0..self.0.len())
+        let mut pairs: Vec<(f32, usize, usize)> = (0..self.list.len())
             .flat_map(|p| (0..tiles).map(move |t| (p, t)))
             .map(|(p, t)| (cost(p, t), p, t))
             .collect();
         pairs.sort_by(|a, b| a.0.total_cmp(&b.0).then((a.1, a.2).cmp(&(b.1, b.2))));
-        let mut out = vec![None; self.0.len()];
+        let mut out = vec![None; self.list.len()];
         let mut used = vec![false; tiles];
         for (_, p, t) in pairs {
             if out[p].is_none() && !used[t] {
@@ -444,7 +455,7 @@ mod tests {
         let mut p = People::default();
         p.set_fixed(&[RegionRect::new(0.25, 24.0 / 360.0, 0.75, 336.0 / 360.0).unwrap()]);
         // Mean colours of `camera`, as if it had been looked at before.
-        p.0[0].print = [[104, 109, 144]; COLS * ROWS];
+        p.list[0].print = [[104, 109, 144]; COLS * ROWS];
         let picture = |x, y| {
             if panel(x, y) {
                 [49, 45, 43]

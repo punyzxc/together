@@ -320,3 +320,77 @@ pub fn finder(call: &Arc<AtomicIsize>) -> Finder {
             .collect()
     })
 }
+
+/// A plain window outside the desktop that hides what is behind it. Closed on drop.
+pub struct Cover {
+    pub hwnd: isize,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Cover {
+    pub fn open(r: RECT) -> Option<Cover> {
+        if r.left < virtual_right() {
+            return None;
+        }
+        let (tx, rx) = mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            // SAFETY: plain Win32 window creation and message loop on this thread.
+            unsafe {
+                let inst = GetModuleHandleW(None).expect("module");
+                let class = w!("TogetherTestCover");
+                let wc = WNDCLASSW {
+                    lpfnWndProc: Some(proc),
+                    hInstance: inst.into(),
+                    lpszClassName: class,
+                    ..Default::default()
+                };
+                RegisterClassW(&wc);
+                let hwnd = CreateWindowExW(
+                    WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                    class,
+                    w!(""),
+                    WS_POPUP,
+                    r.left,
+                    r.top,
+                    r.right - r.left,
+                    r.bottom - r.top,
+                    None,
+                    None,
+                    Some(inst.into()),
+                    None,
+                );
+                let hwnd = hwnd.unwrap_or_default();
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                let _ = tx.send(hwnd.0 as isize);
+                let mut msg = MSG::default();
+                while !hwnd.is_invalid() && GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                    let _ = DispatchMessageW(&msg);
+                }
+            }
+        });
+        let hwnd = rx.recv_timeout(Duration::from_secs(5)).ok()?;
+        (hwnd != 0).then_some(Cover {
+            hwnd,
+            thread: Some(thread),
+        })
+    }
+
+    /// In front of the other windows, like a film that was started.
+    pub fn raise(&self) {
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        // SAFETY: our own window.
+        unsafe { SetWindowPos(HWND(self.hwnd as *mut _), Some(HWND_TOP), 0, 0, 0, 0, flags) }
+            .expect("raise");
+    }
+}
+
+impl Drop for Cover {
+    fn drop(&mut self) {
+        let hwnd = HWND(self.hwnd as *mut _);
+        // SAFETY: asks our own window to close.
+        let _ = unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}

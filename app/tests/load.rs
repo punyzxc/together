@@ -78,6 +78,7 @@ fn a_long_call_stays_cheap() {
         },
         subtitles: true,
         hide_from_capture: true,
+        keep_call_alive: false,
         click_through: false,
     };
     let pilot =

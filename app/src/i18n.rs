@@ -92,6 +92,8 @@ strings! {
     set_auto, "auto", "Показывать автоматически", "Show cameras automatically";
     set_auto_hint, "auto-hint", "Как только начнётся звонок.", "As soon as a call starts.";
     set_autostart, "autostart", "Запускать вместе с Windows", "Start with Windows";
+    set_alive, "alive", "Не терять звонок под другими окнами", "Keep the call alive under other windows";
+    set_alive_hint, "alive-hint", "Discord перестаёт показывать видео, когда закрыт. Together отодвинет его к краю экрана и вернёт, как только вы к нему перейдёте.", "Discord stops its video when covered. Together moves it to the edge of the screen and back as soon as you turn to it.";
     set_subtitles, "subtitles", "Не закрывать субтитры", "Keep subtitles clear";
     set_subtitles_hint, "subtitles-hint", "Карточки не заходят в низ экрана.", "Cards stay out of the bottom of the screen.";
     set_private, "private", "Скрыть на демонстрации экрана", "Hide from screen sharing";

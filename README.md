@@ -18,6 +18,7 @@
 
 <p align="center"><img src="docs/images/looks.png" alt="Карточки с украшениями и масками" width="900"></p>
 
+- Звонок не замирает под фильмом. Discord перестаёт рисовать видео, когда его окно закрыто целиком, поэтому Together отодвигает его в угол экрана, оставляя видимыми 2×2 пикселя, и возвращает на место, как только вы к нему перейдёте. Отключается в настройках.
 - Камеры находятся сами. Если не вышло, их можно обвести на снимке звонка.
 - Человек сохраняет свою карточку, место и маску, даже если звонок перестроил плитки.
 - Режим «пропускать клики», чтобы карточки не мешали в игре. Выход всегда есть: <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>C</kbd>.
@@ -78,8 +79,8 @@ cargo test --workspace
 
 ## Что пока не проверено
 
-- В настоящем звонке Discord программа ещё не проверялась; сейчас это альфа. Проверки идут на имитации.
-- Свёрнутое окно звонка Windows не отдаёт. Окно, закрытое целиком, Discord может перестать рисовать; тогда программа подскажет, что сделать.
+- Сейчас это альфа. На настоящем Discord проверено, что окно и место камеры находятся, а закрытое окно продолжает рисовать. Карточка и маска на живом лице ещё не проверены. Подробно: [журнал проверок](docs/TEST_LOG.md).
+- Свёрнутое окно звонка Windows не отдаёт: его нужно оставить открытым, пусть и под другими окнами.
 - Игры в исключительном полноэкранном режиме закрывают любые карточки. Помогает «окно без рамки».
 
 Остальное: [известные ограничения](KNOWN_ISSUES.md), [продукт](PRODUCT.md), [архитектура](ARCHITECTURE.md), [дизайн](DESIGN_SYSTEM.md), [как подключиться к работе](JOIN.md).
@@ -113,6 +114,8 @@ Percent of the whole CPU, one computer, a simulated 1280 × 720 call. GPU load w
 
 **How it works.** Windows Graphics Capture delivers frames on the graphics card; one capture feeds all cards (Direct3D 11, DirectComposition). A scaled-down picture goes to our own tile detector and a dependency-free port of the YuNet face network. An autopilot on its own thread ties this together and survives closed and minimized windows, rearranged tiles and graphics driver resets. The control window is Slint with a software renderer.
 
-**Status: alpha.** Tested against a simulated call; a real Discord call has not been verified yet.
+**Under a film.** Discord stops drawing its video once its window is fully covered. Together moves that window into a corner of the screen with 2×2 pixels showing and puts it back as soon as you turn to it. There is a switch for this.
+
+**Status: alpha.** On a real Discord the window and the camera tile are found and a covered window keeps drawing. A card and a mask on a live face have not been verified yet; most tests use a simulated call.
 
 Build: `cargo build --release -p together`. Test: `cargo test --workspace`.

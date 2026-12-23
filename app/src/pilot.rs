@@ -6,6 +6,7 @@
 //! for a call it is woken by window events. While cards are shown it looks at the layout of the
 //! call every two seconds; faces are searched only for people who wear a mask.
 
+use crate::aside::{self, Aside, FrontWatcher};
 use crate::people::{People, MAX_PEOPLE};
 use crate::spots::{self, Area, Arrange};
 use std::collections::BTreeMap;
@@ -26,7 +27,7 @@ use together_overlay::{
     CardBounds, CardConfig, CardHandle, CardLook, Decor, FacePose, FpsCap, FrameInput, FrameSlot,
     OverlayError, OverlayEvent, OverlayHost,
 };
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, RECT};
 
 /// Between looks at the layout while something changes, and while all is calm.
 const LOOK_SOON: Duration = Duration::from_millis(400);
@@ -39,6 +40,12 @@ const TRY_OTHERS: Duration = Duration::from_secs(10);
 const FIRST_FRAME: Duration = Duration::from_secs(2);
 /// While waiting for a call, window events wake the pilot; this is the net under them.
 const LOOK_RARE: Duration = Duration::from_secs(15);
+/// How soon after a window change the call window is checked for being covered.
+const COVER_SOON: Duration = Duration::from_millis(150);
+/// A covered call window draws again this long after it was moved aside.
+const WAKING: Duration = Duration::from_millis(1200);
+/// Time a covered window gets to show whether there is a call.
+const PEEK: Duration = Duration::from_secs(4);
 /// Restart after a graphics failure.
 const RETRY: Duration = Duration::from_secs(3);
 /// Longest side of the picture the layout is read from, and of a face picture.
@@ -90,6 +97,8 @@ pub struct Prefs {
     /// Keep the bottom of the screen free.
     pub subtitles: bool,
     pub hide_from_capture: bool,
+    /// Move a covered call window into a corner so that it keeps drawing.
+    pub keep_call_alive: bool,
     pub click_through: bool,
 }
 
@@ -111,6 +120,8 @@ pub enum Cmd {
     Overlay(OverlayEvent),
     Capture(u64, CaptureEvent),
     Source(SourceEvent),
+    /// The user turned to this window.
+    Front(isize),
     /// Behave as if the graphics card was reset: also what the tests use.
     LoseGraphics,
     Quit,
@@ -137,6 +148,9 @@ pub type Sink = Box<dyn Fn(Update) + Send>;
 /// Lists the windows a call could be in, best first.
 pub type Finder = Box<dyn Fn() -> Vec<SourceCandidate> + Send>;
 
+/// Lists the monitors.
+pub type Screens = Box<dyn Fn() -> Vec<RECT> + Send>;
+
 /// Handle to the worker. Dropping it removes the cards and stops the capture.
 pub struct Pilot {
     tx: Sender<Cmd>,
@@ -145,7 +159,7 @@ pub struct Pilot {
 
 impl Pilot {
     pub fn start(prefs: Prefs, sink: Sink) -> std::io::Result<Pilot> {
-        Self::with_finder(prefs, sink, Box::new(enumerate), true)
+        Self::with(prefs, sink, Box::new(enumerate), true, None)
     }
 
     /// For tests: `finder` replaces the search for windows.
@@ -155,12 +169,30 @@ impl Pilot {
         finder: Finder,
         watch: bool,
     ) -> std::io::Result<Pilot> {
+        Self::with(prefs, sink, finder, watch, None)
+    }
+
+    /// For tests: `screens` replaces the monitors.
+    pub fn with(
+        prefs: Prefs,
+        sink: Sink,
+        finder: Finder,
+        watch: bool,
+        screens: Option<Screens>,
+    ) -> std::io::Result<Pilot> {
         keep_com_loaded();
         let (tx, rx) = mpsc::channel();
         let tx2 = tx.clone();
         let thread = std::thread::Builder::new()
             .name("together-pilot".into())
-            .spawn(move || Worker::new(prefs, sink, finder, watch, tx2).run(&rx))?;
+            .spawn(move || {
+                let mut worker = Worker::new(prefs, sink, finder, watch, tx2);
+                match screens {
+                    Some(s) => worker.screens = s,
+                    None => aside::recover(),
+                }
+                worker.run(&rx)
+            })?;
         Ok(Pilot {
             tx,
             thread: Some(thread),
@@ -247,6 +279,16 @@ struct Worker {
     tried: Vec<isize>,
     /// A new call window appeared while the old one was minimized.
     popped_out: bool,
+    /// The call window while it waits in a corner.
+    aside: Option<Aside>,
+    front: Option<FrontWatcher>,
+    /// Covered windows that got their chance to draw, and when it ends. Forgotten when the
+    /// user turns to the window.
+    peeks: BTreeMap<isize, Instant>,
+    /// The call window needs a moment to draw again.
+    waking: Instant,
+    /// The monitors; the tests put theirs where nobody sees it.
+    screens: Screens,
 }
 
 fn is_minimized(hwnd: isize) -> bool {
@@ -303,6 +345,11 @@ impl Worker {
             next_id: 1,
             tried: Vec::new(),
             popped_out: false,
+            aside: None,
+            front: None,
+            peeks: BTreeMap::new(),
+            waking: now,
+            screens: Box::new(aside::screens),
         }
     }
 
@@ -338,6 +385,7 @@ impl Worker {
                 self.on = true;
                 self.started = Instant::now();
                 self.tried.clear();
+                self.peeks.clear();
                 if self.watch && self.watcher.is_none() {
                     self.start_watcher();
                 }
@@ -358,6 +406,7 @@ impl Worker {
                 self.hang_up();
                 self.gpu = None; // gives the memory back
                 self.watcher = None;
+                self.front = None;
                 self.look_at = None;
                 self.set_state(State::Off);
             }
@@ -394,7 +443,10 @@ impl Worker {
                 }
             }
             // The capture of a closed window reports `Lost` itself.
-            Cmd::Source(SourceEvent::Removed(_)) => {}
+            Cmd::Source(SourceEvent::Removed(hwnd)) => {
+                self.peeks.remove(&hwnd);
+            }
+            Cmd::Front(hwnd) => self.turned_to(hwnd),
             Cmd::LoseGraphics => self.restart_graphics(),
             Cmd::Quit => {}
         }
@@ -416,6 +468,51 @@ impl Worker {
                 }
             });
         self.watcher = Some(watcher);
+        let tx = std::sync::Mutex::new(self.tx.clone());
+        self.front = FrontWatcher::start(Box::new(move |hwnd| {
+            if let Ok(tx) = tx.lock() {
+                let _ = tx.send(Cmd::Front(hwnd));
+            }
+        }));
+    }
+
+    /// Back with the call window when the user wants it; otherwise something may cover it now.
+    fn turned_to(&mut self, hwnd: isize) {
+        self.peeks.remove(&hwnd);
+        if self.aside.as_ref().is_some_and(|a| a.hwnd() == hwnd) {
+            if let Some(a) = self.aside.take() {
+                a.to_front();
+            }
+        } else if self.call.is_some() {
+            self.look_in(COVER_SOON);
+        }
+    }
+
+    /// A call window covered by a film would stop drawing: see [`crate::aside`].
+    fn keep_alive(&mut self) {
+        let Some(hwnd) = self.call.as_ref().map(|c| c.hwnd) else {
+            return;
+        };
+        let now = Instant::now();
+        if !self.prefs.keep_call_alive {
+            self.aside = None;
+            return;
+        }
+        // What a covered window shows is old: give it one chance to draw.
+        if !self.people.in_call() && self.peeks.get(&hwnd).is_some_and(|end| *end <= now) {
+            self.aside = None; // nobody to show: the window need not draw
+            return;
+        }
+        let screens = (self.screens)();
+        if let Some(a) = &mut self.aside {
+            if !a.keep(&screens) {
+                self.aside = None;
+            }
+        } else if aside::covered(hwnd, &screens) {
+            self.peeks.entry(hwnd).or_insert(now + PEEK);
+            self.aside = Aside::start(hwnd, &screens);
+            self.waking = now + WAKING;
+        }
     }
 
     fn set_state(&mut self, s: State) {
@@ -493,6 +590,7 @@ impl Worker {
     fn hang_up(&mut self) {
         let had = !self.cards.is_empty();
         self.cards.clear();
+        self.aside = None;
         if let Some(c) = self.call.take() {
             c.session.set_on_frame(None);
         }
@@ -655,6 +753,11 @@ impl Worker {
             let calm = self.watcher.is_none() || !nothing;
             return self.look_in(if calm { LOOK_CALM } else { LOOK_RARE });
         }
+        self.keep_alive();
+        if self.waking > Instant::now() {
+            // What it shows now is the pause, not the cameras.
+            return self.look_in(LOOK_SOON / 4);
+        }
         let Some(call) = &self.call else {
             return; // the next try is already planned
         };
@@ -811,13 +914,11 @@ impl Worker {
         if !matches!(self.state, State::Frozen | State::Minimized) {
             self.set_state(State::Live);
         }
-        if self.fixed.is_none() {
-            self.look_in(if self.people.unsettled() {
-                LOOK_SOON
-            } else {
-                LOOK_CALM
-            });
-        }
+        self.look_in(if self.people.unsettled() {
+            LOOK_SOON
+        } else {
+            LOOK_CALM
+        });
     }
 
     /// A place for every slot: the one the user chose, else the arrangement.

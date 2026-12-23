@@ -223,6 +223,7 @@ impl App {
             area: screen_of(ui),
             subtitles: s.ui.subtitle_space,
             hide_from_capture: s.privacy.hide_from_capture,
+            keep_call_alive: s.ui.keep_call_alive,
             click_through: self.clicks,
         }
     }
@@ -298,6 +299,7 @@ impl App {
         ui.set_autostart(s.autostart);
         ui.set_subtitles(s.ui.subtitle_space);
         ui.set_private_cards(s.privacy.hide_from_capture);
+        ui.set_alive(s.ui.keep_call_alive);
         ui.set_smooth(match s.performance_mode {
             PerformanceMode::Eco => 0,
             PerformanceMode::Balanced => 1,
@@ -700,6 +702,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
             area,
             subtitles: true,
             hide_from_capture: true,
+            keep_call_alive: true,
             click_through: false,
         },
         Box::new(move |u| {
@@ -887,6 +890,13 @@ fn connect(ui: &MainWindow) {
     ui.on_set_subtitles(|v| {
         with(|a, ui| {
             a.settings.ui.subtitle_space = v;
+            a.changed(ui);
+            a.show_choices(ui);
+        });
+    });
+    ui.on_set_alive_mode(|v| {
+        with(|a, ui| {
+            a.settings.ui.keep_call_alive = v;
             a.changed(ui);
             a.show_choices(ui);
         });
