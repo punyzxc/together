@@ -24,6 +24,7 @@ features = [
   "Win32_UI_WindowsAndMessaging",
   "Win32_UI_Accessibility",
   "Win32_Graphics_Dwm",
+  "Win32_System_Performance",
   "Win32_System_Threading",
   "Graphics_Capture",
   "Graphics_DirectX",

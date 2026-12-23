@@ -41,8 +41,13 @@ unsafe impl GlobalAlloc for Counted {
 #[global_allocator]
 static ALL: Counted = Counted;
 
+/// The least within a second: pictures that are being looked at come and go.
 fn held() -> f64 {
-    HELD.load(Ordering::Relaxed) as f64 / 1e6
+    let now = || {
+        std::thread::sleep(Duration::from_millis(20));
+        HELD.load(Ordering::Relaxed)
+    };
+    (0..50).map(|_| now()).min().unwrap_or(0) as f64 / 1e6
 }
 
 fn cpu_ms() -> f64 {
@@ -142,6 +147,11 @@ fn a_long_call_stays_cheap() {
         last = measure("still running", 20).1;
         let s = seen.lock().unwrap();
         assert!(s.state == State::Live && s.cards == 2, "the call was lost");
+    }
+    SIT.store(true, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_secs(1));
+    for _ in 0..3 {
+        measure("everybody sits still", 6);
     }
     // The graphics driver takes its stock in steps; what the program holds must not grow.
     assert!(

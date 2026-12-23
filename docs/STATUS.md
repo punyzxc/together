@@ -23,7 +23,8 @@
 | [#186](https://github.com/punyzxc/together/pull/186) | #185 | Discord не засыпает под фильмом |
 | [#187](https://github.com/punyzxc/together/pull/187) | #182 | 3D-маски |
 | [#190](https://github.com/punyzxc/together/pull/190) | #188 | стартовый экран без персонажей |
-| ветка задачи [#189](https://github.com/punyzxc/together/issues/189) | #189 | без утечек, подъём после сбоя |
+| [#191](https://github.com/punyzxc/together/pull/191) | #189 | без утечек, подъём после сбоя |
+| ветка задачи [#192](https://github.com/punyzxc/together/issues/192) | #192 | маска не отстаёт от головы |
 
 ## Решения
 - 2026-12-23. Сначала работа без помощи человека, потом вид. Окно простое и маленькое.

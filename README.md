@@ -37,7 +37,7 @@ Together смотрит только на окно звонка и только 
 | Запуск до появления окна | 0,4–0,5 с |
 | Окно закрыто, программа ждёт звонка | 0 % процессора, 38–49 МБ памяти (своей около 9 МБ, остальное библиотеки Windows) |
 | Две карточки по 30 кадров в секунду | добавляют 0,1–0,3 % процессора и 34 МБ |
-| Два человека в 3D-масках | добавляют до 4 % процессора и около 100 МБ, видеокарта занята меньше чем на 1 % мощности |
+| Два человека в 3D-масках | добавляют около 1 % процессора, когда сидят спокойно, и до 3 %, когда всё время двигаются; около 100 МБ; видеокарта занята меньше чем на 1 % мощности |
 | Десять минут звонка с масками | собственная память программы не выросла |
 | Сбой внутри программы | карточки сами возвращаются за 1–3 секунды |
 | Размер программы | 21 МБ, один файл |
@@ -108,7 +108,7 @@ Press "Show the cameras" once. Together finds the Discord window, finds the peop
 | Start to visible window | 0.4–0.5 s |
 | Window closed, waiting for a call | 0 % CPU, 38–49 MB of memory (about 9 MB its own, the rest is Windows libraries) |
 | Two cards at 30 fps | add 0.1–0.3 % CPU and 34 MB |
-| Two people in 3D masks | add up to 4 % CPU and about 100 MB, less than 1 % of the graphics card |
+| Two people in 3D masks | add about 1 % CPU while they sit still and up to 3 % while they keep moving; about 100 MB; less than 1 % of the graphics card |
 | Ten minutes with masks | no growth of the program's own memory |
 | A failure inside the program | the cards are back by themselves in 1–3 seconds |
 | Program size | 21 MB, one file |

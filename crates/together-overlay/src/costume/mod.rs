@@ -173,12 +173,12 @@ impl HeadPose {
 
     /// The pose `after` seconds later if the head goes on as between `before` and `self`, which
     /// are `dt` seconds apart.
-    pub(crate) fn ahead(&self, before: &HeadPose, dt: f32, after: f32) -> HeadPose {
+    pub fn ahead(&self, before: &HeadPose, dt: f32, after: f32) -> HeadPose {
         if !(0.005..0.3).contains(&dt) {
             return *self;
         }
         // Not all the way: a head slows down more often than it speeds up.
-        let k = 0.8 * after.clamp(0.0, AHEAD) / dt;
+        let k = 0.9 * after.clamp(0.0, AHEAD) / dt;
         let on = |a: f32, b: f32| b + (b - a) * k;
         let dot: f32 = self.turn.iter().zip(before.turn).map(|(a, b)| a * b).sum();
         let sign = if dot < 0.0 { -1.0 } else { 1.0 };

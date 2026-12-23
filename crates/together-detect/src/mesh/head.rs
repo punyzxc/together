@@ -70,13 +70,22 @@ impl Steady {
     }
 }
 
+/// How far camera noise alone moves a head that sits still: centimetres, degrees, share of
+/// the size.
+const NOISE_CM: f32 = 0.2;
+const NOISE_DEGREES: f32 = 2.4;
+const NOISE_SIZE: f32 = 0.02;
+
+/// Which share of a change of `size` to follow. A change like the noise is mostly ignored, a
+/// real one is followed at once: what is left behind is never more than half the noise.
+fn trust(size: f32, noise: f32) -> f32 {
+    size * size / (size * size + noise * noise)
+}
+
 struct Track {
     head: Head,
     /// Where to look next.
     crop: Crop,
-    centre: [Steady; 2],
-    size: Steady,
-    turn_speed: f32,
     face: Vec<Steady>,
     seen_ms: u64,
     now_ms: u64,
@@ -193,9 +202,6 @@ impl HeadTracker {
                     presence: 1.0,
                 },
                 crop,
-                centre: raw.centre.map(Steady::new),
-                size: Steady::new(raw.scale.ln()),
-                turn_speed: 0.0,
                 face: expression.iter().map(|v| Steady::new(*v)).collect(),
                 seen_ms: now_ms,
                 now_ms,
@@ -204,31 +210,15 @@ impl HeadTracker {
         }
         let Some(t) = &mut self.track else { return };
         // Distances are measured in centimetres of the head: the same calm near and far.
-        let k = t.head.fit.scale;
-        for i in 0..2 {
-            let (at, to) = (t.centre[i].value / k, raw.centre[i] / k);
-            let mut s = Steady {
-                value: at,
-                speed: t.centre[i].speed,
-            };
-            s.step(to, dt, 0.5, 0.45, 1.0);
-            t.centre[i] = Steady {
-                value: s.value * k,
-                speed: s.speed,
-            };
-        }
-        let scale = t.size.step(raw.scale.ln(), dt, 0.4, 4.0, 0.05).exp();
-        let angle = t.head.fit.turn.angle_to(&raw.turn);
-        t.turn_speed += share(1.0, dt) * (angle / dt - t.turn_speed);
-        let turn = t.head.fit.turn;
-        let turn = turn.towards(
-            &raw.turn,
-            share(0.5 + 0.07 * (t.turn_speed - 6.0).max(0.0), dt),
-        );
+        let old = t.head.fit;
+        let away = [0, 1].map(|i| raw.centre[i] - old.centre[i]);
+        let step = trust(away[0].hypot(away[1]) / old.scale, NOISE_CM);
+        let grown = (raw.scale / old.scale).ln();
+        let turned = trust(old.turn.angle_to(&raw.turn), NOISE_DEGREES);
         t.head.fit = Fit {
-            turn,
-            scale,
-            centre: [t.centre[0].value, t.centre[1].value],
+            turn: old.turn.towards(&raw.turn, turned),
+            scale: old.scale * (grown * trust(grown.abs(), NOISE_SIZE)).exp(),
+            centre: [0, 1].map(|i| old.centre[i] + step * away[i]),
             ..raw
         };
         // The shape of the face is steadied apart from the movement of the head.

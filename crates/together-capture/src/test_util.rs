@@ -68,6 +68,7 @@ pub(crate) fn snapshot(
             texture_size: ContentSize::new(w, h),
             content_size: ContentSize::new(content.0, content.1),
             generation: 1,
+            at: std::time::Instant::now(),
         }
     }
 }

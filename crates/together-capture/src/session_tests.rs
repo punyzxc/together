@@ -199,3 +199,32 @@ fn two_samplers_on_a_live_session_read_painted_colours_only() {
     // SAFETY: plain query on a live device.
     unsafe { gpu.device().GetDeviceRemovedReason() }.unwrap();
 }
+
+#[test]
+fn a_frame_knows_when_it_was_painted() {
+    let Some(gpu) = setup() else { return };
+    let w = TestWindow::new(320, 200, RED, false);
+    let s = start(&gpu, &w);
+    assert!(until(Duration::from_secs(3), || s.latest().is_some()));
+    let mut late = Vec::new();
+    for i in 0..20 {
+        let old = s.latest().unwrap().generation;
+        let painted = Instant::now();
+        w.paint(if i % 2 == 0 { GREEN } else { RED });
+        assert!(until(Duration::from_secs(3), || s
+            .latest()
+            .is_some_and(|f| f.generation > old)));
+        let at = s.latest().unwrap().at;
+        // The clocks of Windows and of the program are the same one.
+        assert!(at <= Instant::now(), "from the future");
+        assert!(
+            painted.saturating_duration_since(at) < Duration::from_millis(20),
+            "older than its picture"
+        );
+        late.push(at.saturating_duration_since(painted));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    late.sort();
+    eprintln!("composed after {:?}, at most {:?}", late[10], late[19]);
+    assert!(late[10] < Duration::from_millis(40), "{late:?}");
+}

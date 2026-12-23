@@ -23,6 +23,7 @@ use windows::Win32::Graphics::Direct3D11::{
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::System::WinRT::Direct3D11::IDirect3DDxgiInterfaceAccess;
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 use windows::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindow, IsWindowVisible};
@@ -103,6 +104,8 @@ pub struct FrameSnapshot {
     pub content_size: ContentSize,
     /// Increments with every published frame.
     pub generation: u64,
+    /// When Windows composed the picture.
+    pub at: Instant,
 }
 
 // SAFETY: the texture and its SRV are free-threaded D3D11 resources of a device whose
@@ -369,6 +372,7 @@ impl Inner {
                 texture_size: tex_size,
                 content_size: content,
                 generation,
+                at: composed_at(&frame),
             };
             l.snapshot = Some(snap.clone());
             let changed = l.content != content && !l.content.is_empty();
@@ -387,6 +391,28 @@ impl Inner {
             cb(&snapshot);
         }
     }
+}
+
+/// The time stamp of a frame counts like the performance counter, in units of 100 ns.
+fn composed_at(frame: &Direct3D11CaptureFrame) -> Instant {
+    let now = Instant::now();
+    let (mut ticks, mut rate) = (0i64, 0i64);
+    // SAFETY: valid out pointers.
+    let known = unsafe {
+        QueryPerformanceCounter(&mut ticks).is_ok() && QueryPerformanceFrequency(&mut rate).is_ok()
+    };
+    let Some(then) = frame
+        .SystemRelativeTime()
+        .ok()
+        .filter(|_| known && rate > 0)
+    else {
+        return now;
+    };
+    let clock = (i128::from(ticks) * 10_000_000 / i128::from(rate)) as i64;
+    let age = Duration::from_nanos(clock.saturating_sub(then.Duration).max(0) as u64 * 100);
+    // An old picture that comes late, as after a pause, says nothing about movement.
+    now.checked_sub(age.min(Duration::from_millis(200)))
+        .unwrap_or(now)
 }
 
 fn create_persist(gpu: &GpuDevice, size: ContentSize) -> windows::core::Result<Persist> {

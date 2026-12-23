@@ -162,6 +162,8 @@ pub struct FrameInput {
     pub content_size: ContentSize,
     /// Changes with every new frame.
     pub generation: u64,
+    /// When the picture was taken.
+    pub at: Instant,
 }
 
 // SAFETY: the SRV is a free-threaded D3D11 resource on a multithread-protected device.
@@ -307,7 +309,7 @@ enum Update {
     Mask(Option<Arc<Decor>>),
     Face(Option<FacePose>),
     Costume(Option<Arc<Costume>>),
-    Head(Option<HeadPose>, Duration),
+    Head(Option<HeadPose>, Instant),
     Focus((f32, f32)),
     Fps(FpsCap),
     State(SourceState),
@@ -647,10 +649,10 @@ impl CardHandle {
         self.update(Update::Costume(costume))
     }
 
-    /// Where the head was `age` ago, or `None` when it is not seen. The movement is continued
-    /// until the next call.
-    pub fn set_head(&self, pose: Option<HeadPose>, age: Duration) -> Result<()> {
-        self.update(Update::Head(pose.filter(HeadPose::is_finite), age))
+    /// Where the head is in the frame taken at `at`, or `None` when it is not seen. On later
+    /// frames the movement is continued until the next call.
+    pub fn set_head(&self, pose: Option<HeadPose>, at: Instant) -> Result<()> {
+        self.update(Update::Head(pose.filter(HeadPose::is_finite), at))
     }
 
     pub fn redraw(&self) -> Result<()> {
@@ -746,7 +748,7 @@ impl Card {
         }
     }
 
-    /// Fades the costume with the head and says where the head is at `now`.
+    /// Fades the costume with the head and says where the head is in the picture taken at `now`.
     fn step_head(&mut self, dt: f32, now: Instant) -> Option<HeadPose> {
         let step = dt / MASK_FADE;
         self.costume_alpha = if self.head_seen {
@@ -917,9 +919,9 @@ impl Card {
             video.1 + margin[1] + margin[3],
         )?;
         self.step_face(dt);
-        let head = self.step_head(dt, now);
-        let mut worn = None;
         let frame = self.frames.get();
+        let head = self.step_head(dt, frame.as_ref().map_or(now, |f| f.at));
+        let mut worn = None;
         let mut uv = [0.0, 0.0, 1.0, 1.0];
         let mut face = None;
         if let Some(f) = &frame {
@@ -1212,14 +1214,12 @@ impl Overlay {
                 sweep = true;
             }
             // Drawn with the next frame of the video.
-            Update::Head(p, age) => {
+            Update::Head(p, at) => {
                 c.head_seen = p.is_some();
                 if let Some(p) = p {
-                    let now = Instant::now();
-                    let now = now.checked_sub(age).unwrap_or(now);
                     // After a gap the old movement means nothing.
                     c.head_before = c.head.filter(|_| c.costume_alpha > 0.0);
-                    c.head = Some((p, now));
+                    c.head = Some((p, at));
                 }
                 redraw = false;
             }

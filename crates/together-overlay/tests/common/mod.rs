@@ -111,6 +111,7 @@ pub fn frame(
         texture_size: ContentSize::new(w, h),
         content_size: ContentSize::new(w, h),
         generation,
+        at: std::time::Instant::now(),
     }
 }
 

@@ -176,6 +176,7 @@ pub fn frame_input(s: &FrameSnapshot) -> FrameInput {
         texture_size: s.texture_size,
         content_size: s.content_size,
         generation: s.generation,
+        at: s.at,
     }
 }
 

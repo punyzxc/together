@@ -2,7 +2,7 @@
 #![allow(dead_code)]
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 use together::pilot::{Finder, Sink, State, Update};
@@ -57,6 +57,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 }
 
 const PHASES: usize = 8;
+/// Everybody sits still; the video goes on.
+pub static SIT: AtomicBool = AtomicBool::new(false);
 
 /// Draws the call window. A swap chain, because DWM clips GDI drawing outside the desktop
 /// away: such a window never changes.
@@ -158,7 +160,12 @@ impl Painter {
 
     fn paint(&mut self) {
         self.n += 1;
-        let (scene, phase) = (SCENE.load(Ordering::SeqCst), self.n % PHASES);
+        let moment = if SIT.load(Ordering::SeqCst) {
+            3
+        } else {
+            self.n
+        };
+        let (scene, phase) = (SCENE.load(Ordering::SeqCst), moment % PHASES);
         let pixels = self
             .ready
             .entry((scene, phase))

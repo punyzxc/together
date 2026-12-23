@@ -8,6 +8,7 @@ pub mod cover;
 pub mod decor;
 pub mod i18n;
 pub mod light;
+pub mod pace;
 pub mod people;
 pub mod pilot;
 pub mod spots;

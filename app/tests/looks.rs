@@ -8,7 +8,7 @@ mod common;
 use common::*;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use together::app::look_of;
 use together::decor::{Wardrobe, FRAMES, MASKS};
 use together::light::LightMeter;
@@ -77,7 +77,7 @@ fn every_look_on_a_card() {
             c.set_look(look_of(shape)).expect("look");
             c.set_frame(wardrobe.frame(i)).expect("frame");
             c.set_costume(wardrobe.mask(i)).expect("mask");
-            c.set_head(pose, Duration::ZERO).expect("head");
+            c.set_head(pose, Instant::now()).expect("head");
             sync(&host);
             std::thread::sleep(Duration::from_millis(400));
             let r = c.readback().expect("readback");
@@ -162,7 +162,7 @@ fn every_mask_from_all_sides() {
             };
             c.set_costume(Some(Arc::new(Costume { pieces })))
                 .expect("mask");
-            c.set_head(Some(pose), Duration::ZERO).expect("head");
+            c.set_head(Some(pose), Instant::now()).expect("head");
             sync(&host);
             std::thread::sleep(Duration::from_millis(250));
             save(

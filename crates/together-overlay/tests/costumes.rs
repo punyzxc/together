@@ -4,7 +4,7 @@ mod common;
 
 use common::*;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use together_core::Shape;
 use together_overlay::{
     CardHandle, Costume, HeadPose, Hold, Light, Model, OverlayHost, Piece, HOLDS,
@@ -76,7 +76,7 @@ fn it_sits_on_the_head_and_goes_with_it() {
     let c = card(&host, cfg);
     slot.set(frame(&dev, (400, 400), 1, |_, _| [0; 3]));
     c.set_costume(wear([0.0, 0.0, 12.0], 3.0)).unwrap();
-    c.set_head(Some(FRONT), Duration::ZERO).unwrap();
+    c.set_head(Some(FRONT), Instant::now()).unwrap();
     settle(&host);
     let lit = green(&c, 0.0, 0.0);
     assert!(lit > 150, "in front of the face: {lit}");
@@ -88,7 +88,7 @@ fn it_sits_on_the_head_and_goes_with_it() {
         turn: [half.cos(), 0.0, half.sin(), 0.0],
         ..FRONT
     };
-    c.set_head(Some(turned), Duration::ZERO).unwrap();
+    c.set_head(Some(turned), Instant::now()).unwrap();
     settle(&host);
     assert!(green(&c, 11.0, 0.0) > 60, "it turned with the head");
     assert!(green(&c, 0.0, 0.0) < 10);
@@ -96,7 +96,7 @@ fn it_sits_on_the_head_and_goes_with_it() {
     // The lip moved down by two centimetres and takes it along.
     let mut open = FRONT;
     open.moves[Hold::Lip as usize] = [0.0, -4.0, 0.0];
-    c.set_head(Some(open), Duration::ZERO).unwrap();
+    c.set_head(Some(open), Instant::now()).unwrap();
     settle(&host);
     assert!(green(&c, 0.0, -6.5) > 100 && green(&c, 0.0, 2.0) < 10);
 
@@ -109,26 +109,26 @@ fn it_sits_on_the_head_and_goes_with_it() {
         },
         ..FRONT
     };
-    c.set_head(Some(dim), Duration::ZERO).unwrap();
+    c.set_head(Some(dim), Instant::now()).unwrap();
     settle(&host);
     let dark = green(&c, 0.0, 0.0);
     assert!((30..lit / 2).contains(&dark), "{dark} of {lit}");
 
     // Behind the head only what sticks out is seen.
     c.set_costume(wear([0.0, 0.0, -14.0], 14.0)).unwrap();
-    c.set_head(Some(FRONT), Duration::ZERO).unwrap();
+    c.set_head(Some(FRONT), Instant::now()).unwrap();
     settle(&host);
     assert!(green(&c, 0.0, 0.0) < 10, "hidden by the head");
     assert!(green(&c, 9.5, 0.0) > 100, "seen beside the head");
 
     // The head is lost: it fades away. Back again: it is there.
-    c.set_head(None, Duration::ZERO).unwrap();
+    c.set_head(None, Instant::now()).unwrap();
     for i in 2..12 {
         slot.set(frame(&dev, (400, 400), i, |_, _| [0; 3]));
         std::thread::sleep(Duration::from_millis(40));
     }
     assert!(green(&c, 9.5, 0.0) < 10, "gone with the head");
-    c.set_head(Some(FRONT), Duration::ZERO).unwrap();
+    c.set_head(Some(FRONT), Instant::now()).unwrap();
     for i in 12..22 {
         slot.set(frame(&dev, (400, 400), i, |_, _| [0; 3]));
         std::thread::sleep(Duration::from_millis(40));
@@ -152,7 +152,7 @@ fn cards_of_different_sizes_wear_the_same_thing() {
             cfg.frames.set(frame(&dev, size, 1, |_, _| [0; 3]));
             let c = card(&host, cfg);
             c.set_costume(costume.clone()).unwrap();
-            c.set_head(Some(FRONT), Duration::ZERO).unwrap();
+            c.set_head(Some(FRONT), Instant::now()).unwrap();
             (c, size)
         })
         .collect();
