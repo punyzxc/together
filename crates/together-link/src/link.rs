@@ -1,0 +1,607 @@
+//! The connection of two friends (ADR-0009). They got to know each other once with a code and
+//! recognise each other by their keys from then on. Nobody else gets an answer.
+
+use crate::order::{Item, Order, Out};
+use iroh::address_lookup::memory::MemoryLookup;
+use iroh::endpoint::{presets, Connection, QuicTransportConfig, RecvStream, SendStream};
+use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
+
+const ALPN: &[u8] = b"together/camera/1";
+const VERSION: u8 = 1;
+/// Largest picture that is accepted, so that nobody fills the memory.
+const LARGEST: usize = 2 << 20;
+const META: usize = 1 << 12;
+/// Pictures on their way at the same time. More: the line is too slow, leave some out.
+const ON_THE_WAY: usize = 8;
+/// A friend who says nothing for this long is gone.
+const SILENT: Duration = Duration::from_secs(8);
+/// Pauses between attempts to reach the friend.
+const AGAIN: [u64; 5] = [1, 2, 4, 8, 15];
+
+/// Our own key. Whoever has it can pretend to be us, so it stays on this computer.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Key([u8; 32]);
+
+impl Key {
+    pub fn new() -> Key {
+        Key(SecretKey::generate().to_bytes())
+    }
+
+    pub fn from_text(s: &str) -> Option<Key> {
+        read(s).map(Key)
+    }
+
+    /// For the settings of this user.
+    pub fn to_text(&self) -> String {
+        write(&self.0)
+    }
+
+    pub fn friend(&self) -> Friend {
+        Friend(*SecretKey::from_bytes(&self.0).public().as_bytes())
+    }
+}
+
+impl Default for Key {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl std::fmt::Debug for Key {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Key(secret)")
+    }
+}
+
+/// What others may know: the public key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Friend([u8; 32]);
+
+impl Friend {
+    pub fn from_text(s: &str) -> Option<Friend> {
+        let f = Friend(read(s)?);
+        f.id().map(|_| f)
+    }
+
+    pub fn to_text(self) -> String {
+        write(&self.0)
+    }
+
+    fn id(self) -> Option<EndpointId> {
+        EndpointId::from_bytes(&self.0).ok()
+    }
+}
+
+fn write(b: &[u8]) -> String {
+    data_encoding::BASE32_NOPAD.encode(b).to_lowercase()
+}
+
+fn read<const N: usize>(s: &str) -> Option<[u8; N]> {
+    let s = s.to_uppercase();
+    let v = data_encoding::BASE32_NOPAD.decode(s.as_bytes()).ok()?;
+    v.try_into().ok()
+}
+
+/// Good for one friend, once.
+type Ticket = [u8; 10];
+const CODE: &str = "together-";
+
+fn code(me: Friend, ticket: &Ticket) -> String {
+    let all: Vec<u8> = me.0.iter().chain(ticket).copied().collect();
+    format!("{CODE}{}", write(&all))
+}
+
+/// Finds the code in what was pasted, with whatever people send around it.
+fn uncode(s: &str) -> Option<(Friend, Ticket)> {
+    let s = s.to_lowercase();
+    let rest = &s[s.find(CODE)? + CODE.len()..];
+    let end = rest.find(|c: char| !c.is_ascii_alphanumeric());
+    let all: [u8; 42] = read(&rest[..end.unwrap_or(rest.len())])?;
+    let friend = Friend(all[..32].try_into().ok()?);
+    friend.id()?;
+    Some((friend, all[32..].try_into().ok()?))
+}
+
+/// A compressed picture and what belongs to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Frame {
+    /// Readable without the ones before it.
+    pub whole: bool,
+    /// For the other program: where the head is, what is worn.
+    pub meta: Vec<u8>,
+    pub data: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum News {
+    /// Send this code to the friend.
+    Invite(String),
+    /// Remember this friend.
+    Met(Friend),
+    /// The code was wrong, old, or the friend is not there.
+    NotMet,
+    /// Connected; `direct`: without a server in between.
+    Up {
+        direct: bool,
+    },
+    Down,
+    Frame(Frame),
+    /// The friend turned the camera off.
+    Dark,
+    /// The next picture has to be a whole one.
+    Whole,
+}
+
+pub type Hear = Arc<dyn Fn(News) + Send + Sync>;
+
+enum Do {
+    Invite,
+    Join(String),
+    Forget,
+    Send(Frame),
+    Dark,
+    Stop,
+}
+
+/// Where the other computer is looked for.
+#[derive(Clone)]
+pub enum Reach {
+    Internet,
+    /// Only within this program: for tests.
+    Here(MemoryLookup),
+}
+
+pub struct Link {
+    tx: UnboundedSender<Do>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Link {
+    /// Connects to `friend` whenever that is possible, until it is dropped. `hear` is called on
+    /// the thread of the link and must not wait.
+    pub fn start(key: Key, friend: Option<Friend>, reach: Reach, hear: Hear) -> Option<Link> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let thread = std::thread::Builder::new()
+            .name("together-link".into())
+            .spawn(move || {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build();
+                if let Ok(rt) = rt {
+                    rt.block_on(live(key, friend, reach, hear, rx));
+                    // Whatever still looks for something must not hold the program up.
+                    rt.shutdown_timeout(Duration::from_millis(200));
+                }
+            })
+            .ok()?;
+        Some(Link {
+            tx,
+            thread: Some(thread),
+        })
+    }
+
+    /// Asks for a code; an older one stops working.
+    pub fn invite(&self) {
+        let _ = self.tx.send(Do::Invite);
+    }
+
+    pub fn join(&self, code: &str) {
+        let _ = self.tx.send(Do::Join(code.into()));
+    }
+
+    pub fn forget(&self) {
+        let _ = self.tx.send(Do::Forget);
+    }
+
+    pub fn send(&self, f: Frame) {
+        let _ = self.tx.send(Do::Send(f));
+    }
+
+    /// The camera was turned off.
+    pub fn dark(&self) {
+        let _ = self.tx.send(Do::Dark);
+    }
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        let _ = self.tx.send(Do::Stop);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+/// What happens on the network.
+enum Net {
+    /// Somebody stands at the door.
+    Knock(Connection),
+    /// Nobody opened, or the wrong one did.
+    Closed,
+    /// A friend is connected: known already, or with the right ticket.
+    Friend(Connection, bool),
+    Gone(usize),
+}
+
+async fn live(
+    key: Key,
+    friend: Option<Friend>,
+    reach: Reach,
+    hear: Hear,
+    mut rx: UnboundedReceiver<Do>,
+) {
+    let quic = QuicTransportConfig::builder()
+        .max_idle_timeout(SILENT.try_into().ok())
+        .keep_alive_interval(SILENT / 4)
+        .build();
+    let secret = SecretKey::from_bytes(&key.0);
+    let bound = match &reach {
+        Reach::Internet => {
+            let b = Endpoint::builder(presets::N0).secret_key(secret);
+            b.alpns(vec![ALPN.to_vec()])
+                .transport_config(quic)
+                .bind()
+                .await
+        }
+        Reach::Here(lookup) => {
+            let b = Endpoint::builder(presets::Minimal).secret_key(secret);
+            b.alpns(vec![ALPN.to_vec()])
+                .transport_config(quic)
+                .relay_mode(RelayMode::Disabled)
+                .address_lookup(lookup.clone())
+                .bind()
+                .await
+        }
+    };
+    let Ok(ep) = bound else {
+        hear(News::NotMet);
+        return;
+    };
+    if let Reach::Here(lookup) = &reach {
+        lookup.add_endpoint_info(ep.addr());
+    }
+    let (net_tx, mut net) = mpsc::unbounded_channel::<Net>();
+    let door = {
+        let (ep, tx) = (ep.clone(), net_tx.clone());
+        tokio::spawn(async move {
+            while let Some(incoming) = ep.accept().await {
+                let tx = tx.clone();
+                tokio::spawn(async move {
+                    let hello = tokio::time::timeout(SILENT, incoming);
+                    if let Ok(Ok(c)) = hello.await {
+                        let _ = tx.send(Net::Knock(c));
+                    }
+                });
+            }
+        })
+    };
+    let me = key.friend();
+    let mut friend = friend;
+    let mut ticket: Option<Ticket> = None;
+    let mut line: Option<Line> = None;
+    let mut count = 0;
+    let mut tries = 0;
+    let mut dialing = false;
+    let mut dial_at = tokio::time::Instant::now();
+    loop {
+        // One of the two calls, so that they do not call past each other.
+        let caller = friend.filter(|f| me.0 < f.0 && line.is_none() && !dialing);
+        tokio::select! {
+            () = tokio::time::sleep_until(dial_at), if caller.is_some() => {
+                dialing = true;
+                call(&ep, caller.unwrap_or(me), None, net_tx.clone());
+            }
+            d = rx.recv() => match d {
+                None | Some(Do::Stop) => break,
+                Some(Do::Invite) => {
+                    let t = SecretKey::generate().to_bytes();
+                    let t: Ticket = std::array::from_fn(|i| t[i]);
+                    ticket = Some(t);
+                    hear(News::Invite(code(me, &t)));
+                }
+                Some(Do::Join(s)) => match uncode(&s).filter(|(f, _)| *f != me) {
+                    Some((f, t)) => call(&ep, f, Some(t), net_tx.clone()),
+                    None => hear(News::NotMet),
+                },
+                Some(Do::Forget) => {
+                    (friend, ticket) = (None, None);
+                    if line.take().is_some() {
+                        hear(News::Down);
+                    }
+                }
+                Some(Do::Send(f)) => {
+                    if line.as_ref().is_some_and(|l| !l.send(f)) {
+                        hear(News::Whole);
+                    }
+                }
+                Some(Do::Dark) => {
+                    if let Some(l) = &line {
+                        l.tell(DARK);
+                    }
+                }
+            },
+            n = net.recv() => match n {
+                None => break,
+                Some(Net::Knock(c)) => {
+                    let known = friend.is_some_and(|f| f.id() == Some(c.remote_id()));
+                    let (t, tx) = (ticket, net_tx.clone());
+                    tokio::spawn(async move {
+                        let open = tokio::time::timeout(SILENT, answer(&c, known, t));
+                        match open.await {
+                            Ok(Some(fresh)) => drop(tx.send(Net::Friend(c, fresh))),
+                            _ => c.close(1u32.into(), b"no"),
+                        }
+                    });
+                }
+                Some(Net::Closed) => {
+                    if !dialing {
+                        hear(News::NotMet);
+                    }
+                    dialing = false;
+                    let pause = AGAIN[tries.min(AGAIN.len() - 1)];
+                    tries += 1;
+                    dial_at = tokio::time::Instant::now() + Duration::from_secs(pause);
+                }
+                Some(Net::Friend(c, fresh)) => {
+                    let f = Friend(*c.remote_id().as_bytes());
+                    if fresh {
+                        // The ticket was used by somebody: nobody else can use it.
+                        (friend, ticket) = (Some(f), None);
+                        hear(News::Met(f));
+                    } else if friend != Some(f) {
+                        c.close(1u32.into(), b"no");
+                        continue; // forgotten meanwhile
+                    }
+                    (dialing, tries) = (false, 0);
+                    count += 1;
+                    let direct = c.paths().iter().any(|p| p.is_selected() && p.is_ip());
+                    line = Some(Line::new(c, count, hear.clone(), net_tx.clone()));
+                    hear(News::Up { direct });
+                    hear(News::Whole);
+                }
+                Some(Net::Gone(n)) => {
+                    if line.as_ref().is_some_and(|l| l.number == n) {
+                        line = None;
+                        hear(News::Down);
+                        dial_at = tokio::time::Instant::now() + Duration::from_millis(300);
+                    }
+                }
+            },
+        }
+    }
+    drop(line);
+    door.abort();
+    let _ = tokio::time::timeout(Duration::from_millis(800), ep.close()).await;
+}
+
+/// Calls a friend, with a ticket for the first time.
+fn call(ep: &Endpoint, f: Friend, ticket: Option<Ticket>, tx: UnboundedSender<Net>) {
+    let Some(id) = f.id() else { return };
+    let ep = ep.clone();
+    tokio::spawn(async move {
+        let meet = async {
+            let c = ep.connect(EndpointAddr::new(id), ALPN).await.ok()?;
+            let (mut send, mut recv) = c.open_bi().await.ok()?;
+            let mut hello = vec![VERSION, u8::from(ticket.is_some())];
+            hello.extend(ticket.unwrap_or_default());
+            send.write_all(&hello).await.ok()?;
+            send.finish().ok()?;
+            let yes = recv.read_to_end(1).await.ok()?;
+            (yes == [VERSION]).then_some(c)
+        };
+        let news = match tokio::time::timeout(Duration::from_secs(20), meet).await {
+            Ok(Some(c)) => Net::Friend(c, ticket.is_some()),
+            _ => Net::Closed,
+        };
+        let _ = tx.send(news);
+    });
+}
+
+/// Opens for a friend or for the holder of the ticket. True: it was the ticket.
+async fn answer(c: &Connection, known: bool, ticket: Option<Ticket>) -> Option<bool> {
+    let (mut send, mut recv) = c.accept_bi().await.ok()?;
+    let hello = recv.read_to_end(12).await.ok()?;
+    let [VERSION, with, theirs @ ..] = hello.as_slice() else {
+        return None;
+    };
+    // Compared without telling by the time how much of it was right.
+    let fits = ticket.is_some_and(|t| {
+        let same = theirs.len() == t.len();
+        same && theirs.iter().zip(t).fold(0, |a, (x, y)| a | (x ^ y)) == 0
+    });
+    let fresh = *with == 1 && fits;
+    if !fresh && !known {
+        return None;
+    }
+    send.write_all(&[VERSION]).await.ok()?;
+    send.finish().ok()?;
+    Some(fresh)
+}
+
+const FRAME: u8 = 1;
+const WHOLE: u8 = 2;
+const DARK: u8 = 3;
+
+/// An open connection. Dropping it hangs up.
+struct Line {
+    c: Connection,
+    number: usize,
+    next: AtomicU32,
+    on_the_way: Arc<AtomicUsize>,
+    tasks: Vec<tokio::task::JoinHandle<()>>,
+}
+
+impl Line {
+    fn new(c: Connection, number: usize, hear: Hear, net: UnboundedSender<Net>) -> Line {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let incoming = tokio::spawn(receive(c.clone(), tx, hear.clone()));
+        let order = tokio::spawn(order(c.clone(), rx, hear));
+        let end = {
+            let c = c.clone();
+            tokio::spawn(async move {
+                c.closed().await;
+                let _ = net.send(Net::Gone(number));
+            })
+        };
+        Line {
+            c,
+            number,
+            next: AtomicU32::new(0),
+            on_the_way: Arc::default(),
+            tasks: vec![incoming, order, end],
+        }
+    }
+
+    /// False: it was left out, and the next one has to be whole.
+    fn send(&self, f: Frame) -> bool {
+        if self.on_the_way.load(Ordering::SeqCst) >= ON_THE_WAY || f.meta.len() > META {
+            return false;
+        }
+        let mut b = Vec::with_capacity(f.data.len() + f.meta.len() + 8);
+        b.push(FRAME);
+        b.extend(self.next.fetch_add(1, Ordering::SeqCst).to_le_bytes());
+        b.push(u8::from(f.whole));
+        b.extend((f.meta.len() as u16).to_le_bytes());
+        b.extend(&f.meta);
+        b.extend(&f.data);
+        let (c, way) = (self.c.clone(), self.on_the_way.clone());
+        way.fetch_add(1, Ordering::SeqCst);
+        tokio::spawn(async move {
+            if let Some(s) = write_all(&c, &b).await {
+                let _ = s.stopped().await; // all of it arrived
+            }
+            way.fetch_sub(1, Ordering::SeqCst);
+        });
+        true
+    }
+
+    fn tell(&self, what: u8) {
+        let c = self.c.clone();
+        tokio::spawn(async move { drop(write_all(&c, &[what]).await) });
+    }
+}
+
+impl Drop for Line {
+    fn drop(&mut self) {
+        self.c.close(0u32.into(), b"bye");
+        self.tasks.iter().for_each(|t| t.abort());
+    }
+}
+
+async fn write_all(c: &Connection, b: &[u8]) -> Option<SendStream> {
+    let mut s = c.open_uni().await.ok()?;
+    s.write_all(b).await.ok()?;
+    s.finish().ok()?;
+    Some(s)
+}
+
+async fn receive(c: Connection, tx: UnboundedSender<Item<Frame>>, hear: Hear) {
+    while let Ok(s) = c.accept_uni().await {
+        let (tx, hear) = (tx.clone(), hear.clone());
+        tokio::spawn(async move {
+            match message(s).await {
+                Some(Message::Frame(i)) => drop(tx.send(i)),
+                Some(Message::Whole) => hear(News::Whole),
+                Some(Message::Dark) => hear(News::Dark),
+                None => {}
+            }
+        });
+    }
+}
+
+enum Message {
+    Frame(Item<Frame>),
+    Whole,
+    Dark,
+}
+
+async fn message(mut s: RecvStream) -> Option<Message> {
+    let b = s.read_to_end(LARGEST).await.ok()?;
+    parse(&b)
+}
+
+fn parse(b: &[u8]) -> Option<Message> {
+    match b {
+        [WHOLE] => Some(Message::Whole),
+        [DARK] => Some(Message::Dark),
+        [FRAME, a, b, c, d, whole, m, n, rest @ ..] => {
+            let meta = usize::from(u16::from_le_bytes([*m, *n]));
+            if meta > META || meta > rest.len() {
+                return None;
+            }
+            let (meta, data) = rest.split_at(meta);
+            Some(Message::Frame(Item {
+                number: u32::from_le_bytes([*a, *b, *c, *d]),
+                whole: *whole != 0,
+                it: Frame {
+                    whole: *whole != 0,
+                    meta: meta.to_vec(),
+                    data: data.to_vec(),
+                },
+            }))
+        }
+        _ => None,
+    }
+}
+
+async fn order(c: Connection, mut rx: UnboundedReceiver<Item<Frame>>, hear: Hear) {
+    let mut order = Order::default();
+    loop {
+        let due = order.due().unwrap_or_else(|| Instant::now() + SILENT);
+        let out = tokio::select! {
+            i = rx.recv() => match i {
+                Some(i) => order.add(i, Instant::now()),
+                None => return,
+            },
+            () = tokio::time::sleep_until(due.into()) => order.ready(Instant::now()),
+        };
+        for o in out {
+            match o {
+                Out::Ready(f) => hear(News::Frame(f)),
+                Out::Broken => {
+                    let _ = write_all(&c, &[WHOLE]).await;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_code_survives_the_chat() {
+        let me = Key::new().friend();
+        let c = code(me, &[7; 10]);
+        assert!(c.len() < 90 && c.starts_with(CODE));
+        let sent = format!("вот код: **{}** :)", c.to_uppercase());
+        assert_eq!(uncode(&sent), Some((me, [7; 10])));
+        for bad in ["", "together-", "together-abc", &c[..c.len() - 4]] {
+            assert_eq!(uncode(bad), None, "{bad}");
+        }
+        assert_eq!(Friend::from_text(&me.to_text()), Some(me));
+        let k = Key::new();
+        assert_eq!(Key::from_text(&k.to_text()), Some(k.clone()));
+        assert_eq!(format!("{k:?}"), "Key(secret)");
+    }
+
+    #[test]
+    fn broken_messages_are_dropped() {
+        assert!(parse(&[]).is_none() && parse(&[9]).is_none() && parse(&[FRAME, 1]).is_none());
+        assert!(parse(&[FRAME, 0, 0, 0, 0, 1, 255, 255, 1, 2]).is_none());
+        assert!(
+            parse(&[FRAME, 0, 0, 0, 0, 1, 3, 0, 1, 2]).is_none(),
+            "too short"
+        );
+        let Some(Message::Frame(f)) = parse(&[FRAME, 5, 0, 0, 0, 1, 2, 0, 8, 9, 1, 2, 3]) else {
+            panic!("a frame");
+        };
+        assert_eq!((f.number, f.whole), (5, true));
+        assert_eq!((f.it.meta, f.it.data), (vec![8, 9], vec![1, 2, 3]));
+    }
+}

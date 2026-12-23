@@ -1,0 +1,26 @@
+[package]
+name = "together-link"
+description = "The camera of a friend, directly from one Together to the other: pairing, connection and video coding."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Finds the other computer by its key and connects directly through home routers (ADR-0009).
+iroh = { version = "1.7", default-features = false, features = ["portmapper", "tls-ring"] }
+tokio = { version = "1", features = ["rt", "time", "sync", "macros"] }
+data-encoding = "2"
+# The `implement` macro of `windows` needs it by name.
+windows-core = "0.62"
+
+[dependencies.windows]
+workspace = true
+features = [
+  "Win32_Foundation",
+  "Win32_Media_DirectShow",
+  "Win32_Media_MediaFoundation",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_Ole",
+  "Win32_System_Variant",
+]
