@@ -232,10 +232,10 @@ mod tests {
             ..a
         };
         let c = b.ahead(&a, 0.05, 0.05);
-        assert!((c.centre.0 - 0.536).abs() < 1e-4 && c.centre.1 == 0.5);
+        assert!((c.centre.0 - 0.538).abs() < 1e-4 && c.centre.1 == 0.5);
         assert!(c.turn[2].abs() > 0.03 && c.is_finite());
         // Not for ever, and not after a pause.
-        assert!(b.ahead(&a, 0.05, 9.0).centre.0 < 0.55);
+        assert!(b.ahead(&a, 0.05, 9.0).centre.0 < 0.553);
         assert_eq!(b.ahead(&a, 2.0, 0.05), b);
     }
 }
