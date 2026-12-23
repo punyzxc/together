@@ -122,10 +122,16 @@ fn the_own_camera_is_there_when_somebody_watches() {
     });
     assert_eq!(seen.lock().unwrap().slots[0], 0, "the other person");
     let pictures = || newest.lock().unwrap().0;
-    let before = pictures();
-    std::thread::sleep(Duration::from_secs(1));
-    let rate = pictures() - before;
-    assert!((20..=34).contains(&rate), "{rate} pictures a second");
+    // Over two seconds: other programs need the graphics card too.
+    let rate = || {
+        let before = pictures();
+        std::thread::sleep(Duration::from_secs(2));
+        let rate = (pictures() - before) / 2;
+        eprintln!("{rate} pictures a second");
+        rate
+    };
+    let first = rate();
+    assert!((20..=34).contains(&first), "{first} pictures a second");
 
     // A mask: the picture of the others changes where the head is.
     let look = || {
@@ -157,18 +163,16 @@ fn the_own_camera_is_there_when_somebody_watches() {
     drop(window);
     call.store(0, Ordering::SeqCst);
     wait("only me", &seen, 9, |s| s.slots == [ME]);
-    let before = pictures();
-    std::thread::sleep(Duration::from_secs(1));
-    assert!(pictures() - before >= 20);
+    let now = rate();
+    assert!(now >= 20, "{now} pictures a second");
 
     // Cards off: the others still see the user.
     pilot.send(Cmd::Stop);
     wait("no cards", &seen, 3, |s| {
         s.cards == 0 && s.state == State::Off
     });
-    let before = pictures();
-    std::thread::sleep(Duration::from_secs(1));
-    assert!(pictures() - before >= 20);
+    let now = rate();
+    assert!(now >= 20, "{now} pictures a second");
     assert_eq!(
         (on.load(Ordering::SeqCst), opened.load(Ordering::SeqCst)),
         (1, 1)

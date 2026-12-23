@@ -327,11 +327,12 @@ impl Webcam {
             min_nanos: AtomicU64::new(0),
             stop: AtomicBool::new(false),
         });
-        let (news, rx) = mpsc::channel();
+        let (news, _) = mpsc::channel();
         let s = shared.clone();
         let thread = std::thread::Builder::new()
             .name("together-webcam".into())
             .spawn(move || {
+                let mut next = Instant::now();
                 for n in 0.. {
                     let _ = deliver(&s, ContentSize::new(size.0, size.1), |ctx, to| {
                         let p = paint(n);
@@ -341,9 +342,11 @@ impl Webcam {
                             ctx.UpdateSubresource(to, 0, None, p.as_ptr().cast(), size.0 * 4, 0);
                         }
                     });
-                    match rx.recv_timeout(Duration::from_millis(33)) {
-                        Err(mpsc::RecvTimeoutError::Timeout) => {}
-                        _ => break,
+                    // Sleeping is exact to a millisecond, waiting for news only to fifteen.
+                    next = (next + Duration::from_nanos(33_333_333)).max(Instant::now());
+                    std::thread::sleep(next.saturating_duration_since(Instant::now()));
+                    if s.stop.load(Ordering::SeqCst) {
+                        break;
                     }
                 }
             })
