@@ -81,7 +81,7 @@
         "subtitle_space": {"type": "boolean"},
         "same_look": {"type": "boolean"},
         "reduce_motion": {"enum": ["system", "on", "off"]},
-        "keep_call_alive": {"type": "boolean", "default": true}
+        "keep_call_alive": {"type": "boolean"}
       },
       "required": ["language", "subtitle_space", "same_look", "reduce_motion"],
       "additionalProperties": false
