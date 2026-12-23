@@ -51,6 +51,7 @@ png = "0.17"
 [dev-dependencies.windows]
 workspace = true
 features = [
+  "Win32_Graphics_Dxgi",
   "Win32_Graphics_Gdi",
   "Win32_System_LibraryLoader",
 ]

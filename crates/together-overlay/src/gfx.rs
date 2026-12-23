@@ -1,11 +1,13 @@
-//! D3D11 pipeline and per-card DirectComposition swap chain.
+//! D3D11 pipeline, sprite textures and per-card DirectComposition swap chain.
 
-use crate::{OverlayError, Result};
-use together_core::{Border, PixelRect, Shape, SourceState};
+use crate::decor::{Quad, SpriteImage, SHADOW_ALPHA, SHADOW_BLUR, SHADOW_DY};
+use crate::{CardLook, OverlayError, Result};
+use std::cell::Cell;
+use together_core::{Shape, SourceState};
 use windows::core::{s, Interface};
 use windows::Win32::Foundation::{E_POINTER, HWND};
 use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
-use windows::Win32::Graphics::Direct3D::{ID3DBlob, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST};
+use windows::Win32::Graphics::Direct3D::{ID3DBlob, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP};
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::DirectComposition::{
     DCompositionCreateDevice, IDCompositionDevice, IDCompositionTarget, IDCompositionVisual,
@@ -16,28 +18,40 @@ use windows::Win32::Graphics::Dxgi::*;
 const HLSL: &str = include_str!("shader.hlsl");
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Cb {
     crop: [f32; 4],
-    size: [f32; 2],
-    shape: f32,
-    border: f32,
+    frame: [f32; 4],
+    vshape: [f32; 4],
     bcolor: [f32; 4],
-    radius: f32,
-    mode: f32,
-    pad: [f32; 2],
+    params: [f32; 4],
+    quad: [f32; 4],
+    quad2: [f32; 4],
+    extra: [f32; 4],
+}
+
+/// A decor layer ready to draw.
+pub(crate) struct Sprite {
+    pub srv: ID3D11ShaderResourceView,
+    /// In video pixels.
+    pub quad: Quad,
+    pub alpha: f32,
+    pub clip: bool,
 }
 
 /// What a card shows and how.
-pub(crate) struct DrawParams<'a> {
+pub(crate) struct Scene<'a> {
     pub srv: Option<&'a ID3D11ShaderResourceView>,
-    /// Allocated texture size (for UV) in pixels.
-    pub tex_size: (u32, u32),
-    /// Crop rectangle in texture pixels.
-    pub crop: PixelRect,
-    pub shape: Shape,
-    pub border: Border,
+    /// Crop rectangle in texture UV: x0, y0, x1, y1.
+    pub uv: [f32; 4],
+    pub video: (u32, u32),
+    /// `[left, top, right, bottom]` of the surface around the video.
+    pub margin: [u32; 4],
+    pub dpi_scale: f32,
+    pub look: CardLook,
     pub state: SourceState,
+    pub behind: Vec<Sprite>,
+    pub front: Vec<Sprite>,
 }
 
 /// Pixel data copied from a card's back buffer (BGRA, premultiplied alpha).
@@ -47,6 +61,8 @@ pub struct Readback {
     pub height: u32,
     /// `width * height * 4` bytes, tightly packed, B G R A.
     pub bgra: Vec<u8>,
+    /// `[left, top, right, bottom]` pixels of the surface around the video rect.
+    pub margin: [u32; 4],
 }
 
 impl Readback {
@@ -63,19 +79,41 @@ impl Readback {
             self.bgra[i + 3],
         ]
     }
+
+    /// Only the video rect (margins cut off).
+    pub fn video(&self) -> Readback {
+        let [l, t, r, b] = self.margin;
+        let width = self.width.saturating_sub(l + r);
+        let height = self.height.saturating_sub(t + b);
+        let mut bgra = Vec::with_capacity((width * height * 4) as usize);
+        for y in t..t + height {
+            let i = ((y * self.width + l) * 4) as usize;
+            bgra.extend_from_slice(&self.bgra[i..i + (width * 4) as usize]);
+        }
+        Readback {
+            width,
+            height,
+            bgra,
+            margin: [0; 4],
+        }
+    }
 }
 
 /// Shared pipeline objects of the overlay thread.
 pub(crate) struct Pipeline {
     pub device: ID3D11Device,
-    pub context: ID3D11DeviceContext,
+    context: ID3D11DeviceContext,
     multithread: ID3D11Multithread,
     factory: IDXGIFactory2,
-    pub dcomp: IDCompositionDevice,
+    dcomp: IDCompositionDevice,
     vs: ID3D11VertexShader,
     ps: ID3D11PixelShader,
     cb: ID3D11Buffer,
+    /// What `cb` currently holds, to skip identical uploads.
+    cb_shadow: Cell<Option<Cb>>,
     sampler: ID3D11SamplerState,
+    blend: ID3D11BlendState,
+    raster: ID3D11RasterizerState,
 }
 
 fn null_err() -> OverlayError {
@@ -123,6 +161,7 @@ impl Pipeline {
         let vsb = compile(s!("vs"), s!("vs_5_0"))?;
         let psb = compile(s!("ps"), s!("ps_5_0"))?;
         let (mut vs, mut ps, mut cb, mut sampler) = (None, None, None, None);
+        let (mut blend, mut raster) = (None, None);
         let bd = D3D11_BUFFER_DESC {
             ByteWidth: std::mem::size_of::<Cb>() as u32,
             Usage: D3D11_USAGE_DEFAULT,
@@ -137,12 +176,31 @@ impl Pipeline {
             MaxLOD: f32::MAX,
             ..Default::default()
         };
+        // Premultiplied "over".
+        let mut bl = D3D11_BLEND_DESC::default();
+        bl.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC {
+            BlendEnable: true.into(),
+            SrcBlend: D3D11_BLEND_ONE,
+            DestBlend: D3D11_BLEND_INV_SRC_ALPHA,
+            BlendOp: D3D11_BLEND_OP_ADD,
+            SrcBlendAlpha: D3D11_BLEND_ONE,
+            DestBlendAlpha: D3D11_BLEND_INV_SRC_ALPHA,
+            BlendOpAlpha: D3D11_BLEND_OP_ADD,
+            RenderTargetWriteMask: D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8,
+        };
+        let rd = D3D11_RASTERIZER_DESC {
+            FillMode: D3D11_FILL_SOLID,
+            CullMode: D3D11_CULL_NONE,
+            ..Default::default()
+        };
         // SAFETY: bytecode slices live for the calls; out params are valid Option slots.
         unsafe {
             device.CreateVertexShader(blob_bytes(&vsb), None, Some(&mut vs))?;
             device.CreatePixelShader(blob_bytes(&psb), None, Some(&mut ps))?;
             device.CreateBuffer(&bd, None, Some(&mut cb))?;
             device.CreateSamplerState(&sd, Some(&mut sampler))?;
+            device.CreateBlendState(&bl, Some(&mut blend))?;
+            device.CreateRasterizerState(&rd, Some(&mut raster))?;
         }
         Ok(Pipeline {
             device: device.clone(),
@@ -153,8 +211,73 @@ impl Pipeline {
             vs: vs.ok_or_else(null_err)?,
             ps: ps.ok_or_else(null_err)?,
             cb: cb.ok_or_else(null_err)?,
+            cb_shadow: Cell::new(None),
             sampler: sampler.ok_or_else(null_err)?,
+            blend: blend.ok_or_else(null_err)?,
+            raster: raster.ok_or_else(null_err)?,
         })
+    }
+
+    /// Uploads a sprite as a premultiplied, mipmapped texture.
+    pub fn upload(&self, img: &SpriteImage) -> Result<ID3D11ShaderResourceView> {
+        if !img.is_valid() {
+            return Err(OverlayError::InvalidImage);
+        }
+        let mut px = img.rgba.clone();
+        for p in px.as_chunks_mut::<4>().0 {
+            let a = u32::from(p[3]);
+            for c in &mut p[..3] {
+                *c = ((u32::from(*c) * a + 127) / 255) as u8;
+            }
+        }
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: img.width,
+            Height: img.height,
+            MipLevels: 0,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: (D3D11_BIND_SHADER_RESOURCE.0 | D3D11_BIND_RENDER_TARGET.0) as u32,
+            MiscFlags: D3D11_RESOURCE_MISC_GENERATE_MIPS.0 as u32,
+            ..Default::default()
+        };
+        let _lock = DeviceLock::new(&self.multithread);
+        let (mut tex, mut srv) = (None, None);
+        // SAFETY: valid descriptor and out slots; `px` holds `height` rows of `width * 4` bytes
+        // for the top mip level written by UpdateSubresource.
+        unsafe {
+            self.device.CreateTexture2D(&desc, None, Some(&mut tex))?;
+            let tex: ID3D11Texture2D = tex.ok_or_else(null_err)?;
+            self.context
+                .UpdateSubresource(&tex, 0, None, px.as_ptr().cast(), img.width * 4, 0);
+            self.device
+                .CreateShaderResourceView(&tex, None, Some(&mut srv))?;
+            let srv: ID3D11ShaderResourceView = srv.ok_or_else(null_err)?;
+            self.context.GenerateMips(&srv);
+            Ok(srv)
+        }
+    }
+
+    /// True once the device was removed or reset.
+    pub fn device_lost(&self) -> bool {
+        // SAFETY: plain query on a live device.
+        unsafe { self.device.GetDeviceRemovedReason() }.is_err()
+    }
+
+    /// # Safety
+    /// The device lock must be held and the pipeline state bound.
+    unsafe fn quad(&self, cb: Cb, srv: Option<&ID3D11ShaderResourceView>) {
+        if self.cb_shadow.get() != Some(cb) {
+            self.context
+                .UpdateSubresource(&self.cb, 0, None, (&cb as *const Cb).cast(), 0, 0);
+            self.cb_shadow.set(Some(cb));
+        }
+        self.context.PSSetShaderResources(0, Some(&[srv.cloned()]));
+        self.context.Draw(4, 0);
     }
 }
 
@@ -176,9 +299,11 @@ impl Drop for DeviceLock<'_> {
     }
 }
 
-/// A card's composition swap chain bound to its window.
+/// A card's composition swap chain bound to its visual window.
 pub(crate) struct CardSurface {
     swap_chain: IDXGISwapChain1,
+    /// View of buffer 0, reused until the buffers are resized.
+    rtv: Option<ID3D11RenderTargetView>,
     _target: IDCompositionTarget,
     _visual: IDCompositionVisual,
     pub width: u32,
@@ -214,6 +339,7 @@ impl CardSurface {
             p.dcomp.Commit()?;
             Ok(CardSurface {
                 swap_chain,
+                rtv: None,
                 _target: target,
                 _visual: visual,
                 width,
@@ -226,7 +352,8 @@ impl CardSurface {
         if width == 0 || height == 0 || (width == self.width && height == self.height) {
             return Ok(());
         }
-        // SAFETY: no back-buffer views are alive between draws (RTVs are per call).
+        self.rtv = None;
+        // SAFETY: the only back-buffer view was released above.
         unsafe {
             self.swap_chain.ResizeBuffers(
                 0,
@@ -242,79 +369,103 @@ impl CardSurface {
     }
 
     /// Renders one frame and presents it. With `readback`, the back buffer is copied to the
-    /// CPU *before* `Present` (after a flip-model present buffer 0 is a different, older buffer).
+    /// CPU *before* `Present` (after a flip-model present buffer 0 holds older content).
     pub fn draw(
-        &self,
+        &mut self,
         p: &Pipeline,
-        dp: &DrawParams<'_>,
+        sc: &Scene<'_>,
         readback: bool,
     ) -> Result<Option<Readback>> {
-        let (shape_id, radius) = match dp.shape {
+        let (shape_id, radius) = match sc.look.shape {
             Shape::Rect | Shape::Square => (0.0, 0.0),
             Shape::Rounded { radius } => (0.0, radius.max(0.0)),
             Shape::Circle => (1.0, 0.0),
             Shape::Oval => (2.0, 0.0),
             Shape::Heart => (3.0, 0.0),
         };
-        let (tw, th) = (dp.tex_size.0.max(1) as f32, dp.tex_size.1.max(1) as f32);
-        let mode = match (dp.state, dp.srv.is_some()) {
+        let mode = match (sc.state, sc.srv.is_some()) {
             (_, false) => 3.0,
             (SourceState::Live, true) => 0.0,
             (SourceState::Paused, true) => 1.0,
             (SourceState::Lost, true) => 2.0,
         };
-        let c = dp.border.rgba;
-        let cb = Cb {
-            crop: [
-                dp.crop.x as f32 / tw,
-                dp.crop.y as f32 / th,
-                (dp.crop.x + dp.crop.width) as f32 / tw,
-                (dp.crop.y + dp.crop.height) as f32 / th,
-            ],
-            size: [self.width as f32, self.height as f32],
-            shape: shape_id,
-            border: dp.border.width.max(0.0),
-            bcolor: [
-                c[0] as f32 / 255.0,
-                c[1] as f32 / 255.0,
-                c[2] as f32 / 255.0,
-                c[3] as f32 / 255.0,
-            ],
-            radius,
-            mode,
-            pad: [0.0; 2],
+        let c = sc.look.border.rgba;
+        let (sw, sh) = (self.width as f32, self.height as f32);
+        let (vw, vh) = (sc.video.0 as f32, sc.video.1 as f32);
+        let (ox, oy) = (sc.margin[0] as f32, sc.margin[1] as f32);
+        let k = sc.dpi_scale;
+        let base = Cb {
+            crop: sc.uv,
+            frame: [sw, sh, ox + vw * 0.5, oy + vh * 0.5],
+            vshape: [vw, vh, shape_id, radius],
+            bcolor: c.map(|v| f32::from(v) / 255.0),
+            params: [sc.look.border.width.max(0.0), mode, sc.look.opacity, 1.0],
+            quad: [ox + vw * 0.5, oy + vh * 0.5, vw * 0.5, 0.0],
+            quad2: [0.0, vh * 0.5, 0.0, 1.0],
+            extra: [SHADOW_BLUR * k, SHADOW_DY * k, SHADOW_ALPHA, k.max(1.0)],
         };
         let _lock = DeviceLock::new(&p.multithread);
         let ctx = &p.context;
-        // SAFETY: all objects belong to `p.device`; `cb` is valid for the UpdateSubresource call;
-        // the render target view is dropped before Present.
+        // SAFETY: all objects belong to `p.device`; the device lock is held; `rtv` is a view of
+        // this swap chain's buffer 0, released before any ResizeBuffers.
         unsafe {
             let back: ID3D11Texture2D = self.swap_chain.GetBuffer(0)?;
-            let mut rtv = None;
-            p.device
-                .CreateRenderTargetView(&back, None, Some(&mut rtv))?;
-            let rtv = rtv.ok_or_else(null_err)?;
-            ctx.UpdateSubresource(&p.cb, 0, None, (&cb as *const Cb).cast(), 0, 0);
+            if self.rtv.is_none() {
+                let mut rtv = None;
+                p.device
+                    .CreateRenderTargetView(&back, None, Some(&mut rtv))?;
+                self.rtv = rtv;
+            }
+            let rtv = self.rtv.clone().ok_or_else(null_err)?;
+            ctx.ClearRenderTargetView(&rtv, &[0.0; 4]);
             ctx.OMSetRenderTargets(Some(&[Some(rtv)]), None);
+            ctx.OMSetBlendState(&p.blend, None, u32::MAX);
+            ctx.RSSetState(&p.raster);
             ctx.RSSetViewports(Some(&[D3D11_VIEWPORT {
                 TopLeftX: 0.0,
                 TopLeftY: 0.0,
-                Width: self.width as f32,
-                Height: self.height as f32,
+                Width: sw,
+                Height: sh,
                 MinDepth: 0.0,
                 MaxDepth: 1.0,
             }]));
-            ctx.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            ctx.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
             ctx.VSSetShader(&p.vs, None);
+            ctx.VSSetConstantBuffers(0, Some(&[Some(p.cb.clone())]));
             ctx.PSSetShader(&p.ps, None);
             ctx.PSSetConstantBuffers(0, Some(&[Some(p.cb.clone())]));
-            ctx.PSSetShaderResources(0, Some(&[dp.srv.cloned()]));
             ctx.PSSetSamplers(0, Some(&[Some(p.sampler.clone())]));
-            ctx.Draw(3, 0);
+            if sc.look.shadow {
+                let mut cb = base;
+                cb.params[3] = 0.0;
+                cb.quad = [sw * 0.5, sh * 0.5, sw * 0.5, 0.0];
+                cb.quad2 = [0.0, sh * 0.5, 0.0, 1.0];
+                p.quad(cb, None);
+            }
+            let sprite = |s: &Sprite| {
+                let mut cb = base;
+                cb.params[3] = 2.0;
+                cb.quad = [
+                    ox + s.quad.center.0,
+                    oy + s.quad.center.1,
+                    s.quad.ax.0,
+                    s.quad.ax.1,
+                ];
+                cb.quad2 = [
+                    s.quad.ay.0,
+                    s.quad.ay.1,
+                    f32::from(u8::from(s.clip)),
+                    s.alpha,
+                ];
+                p.quad(cb, Some(&s.srv));
+            };
+            sc.behind.iter().for_each(sprite);
+            p.quad(base, sc.srv);
+            sc.front.iter().for_each(sprite);
             ctx.PSSetShaderResources(0, Some(&[None]));
             ctx.OMSetRenderTargets(None, None);
             let image = if readback {
-                Some(self.read_back(p, &back)?)
+                Some(self.read_back(p, &back, sc.margin)?)
             } else {
                 None
             };
@@ -325,7 +476,12 @@ impl CardSurface {
 
     /// # Safety
     /// `back` must be this swap chain's buffer on `p.device` and the device lock must be held.
-    unsafe fn read_back(&self, p: &Pipeline, back: &ID3D11Texture2D) -> Result<Readback> {
+    unsafe fn read_back(
+        &self,
+        p: &Pipeline,
+        back: &ID3D11Texture2D,
+        margin: [u32; 4],
+    ) -> Result<Readback> {
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         back.GetDesc(&mut desc);
         desc.Usage = D3D11_USAGE_STAGING;
@@ -353,6 +509,7 @@ impl CardSurface {
             width: desc.Width,
             height: desc.Height,
             bgra,
+            margin,
         })
     }
 }

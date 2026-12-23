@@ -4358,6 +4358,7 @@ version = "0.1.0"
 name = "together-overlay"
 version = "0.1.0"
 dependencies = [
+ "png 0.17.16",
  "together-core",
  "windows",
 ]

@@ -5,7 +5,7 @@
 use std::time::{Duration, Instant};
 use together_core::{Border, RegionRect, Shape};
 use together_overlay::{CardConfig, CardHandle, FpsCap, OverlayEvent, OverlayHost};
-use windows::Win32::Foundation::{HMODULE, LPARAM, RECT};
+use windows::Win32::Foundation::{HMODULE, HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use windows::Win32::Graphics::Direct3D11::{
     D3D11CreateDevice, ID3D11Device, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION,
@@ -15,9 +15,10 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetSystemMetrics, GetWindowDisplayAffinity, GetWindowLongPtrW,
-    GetWindowRect, SendMessageW, GWL_EXSTYLE, GWL_STYLE, MA_NOACTIVATE, SM_CXVIRTUALSCREEN,
-    SM_XVIRTUALSCREEN, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_MOUSEACTIVATE, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    GetWindowRect, IsWindowVisible, SendMessageW, GWL_EXSTYLE, GWL_STYLE, MA_NOACTIVATE,
+    SM_CXVIRTUALSCREEN, SM_XVIRTUALSCREEN, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINDOW_LONG_PTR_INDEX,
+    WM_MOUSEACTIVATE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 const CARD: (u32, u32) = (96, 64);
@@ -87,22 +88,27 @@ fn rig(click_through: bool, exclude: bool) -> Option<Rig> {
     Some(Rig { card, host })
 }
 
-fn style(r: &Rig) -> u32 {
+fn style_of(hwnd: HWND, index: WINDOW_LONG_PTR_INDEX) -> u32 {
     // SAFETY: plain query on our window.
-    unsafe { GetWindowLongPtrW(r.card.hwnd(), GWL_STYLE) as u32 }
+    unsafe { GetWindowLongPtrW(hwnd, index) as u32 }
 }
 
 fn ex_style(r: &Rig) -> u32 {
-    // SAFETY: plain query on our window.
-    unsafe { GetWindowLongPtrW(r.card.hwnd(), GWL_EXSTYLE) as u32 }
+    style_of(r.card.hwnd(), GWL_EXSTYLE)
 }
 
+/// The affinity of both card windows; they must agree.
 fn affinity(r: &Rig) -> Result<u32, ()> {
-    let mut a = 0u32;
-    // SAFETY: valid window and out pointer.
-    unsafe { GetWindowDisplayAffinity(r.card.hwnd(), &mut a) }
-        .map(|()| a)
-        .map_err(|_| ())
+    let of = |hwnd| {
+        let mut a = 0u32;
+        // SAFETY: valid window and out pointer.
+        unsafe { GetWindowDisplayAffinity(hwnd, &mut a) }
+            .map(|()| a)
+            .map_err(|_| ())
+    };
+    let (grip, visual) = (of(r.card.hwnd())?, of(r.card.visual_hwnd())?);
+    assert_eq!(grip, visual, "grip and visual affinity differ");
+    Ok(visual)
 }
 
 /// Polls for an overlay event matching `pred` (other events are skipped).
@@ -141,43 +147,55 @@ macro_rules! rig_or_skip {
 #[test]
 fn card_styles_are_popup_toolwindow_noactivate_topmost() {
     let r = rig_or_skip!(false, true);
-    let (s, ex) = (style(&r), ex_style(&r));
-    assert_ne!(s & WS_POPUP.0, 0, "WS_POPUP");
-    assert_ne!(ex & WS_EX_TOOLWINDOW.0, 0, "WS_EX_TOOLWINDOW");
-    assert_ne!(ex & WS_EX_NOACTIVATE.0, 0, "WS_EX_NOACTIVATE");
-    assert_ne!(ex & WS_EX_TOPMOST.0, 0, "WS_EX_TOPMOST");
-    assert_eq!(ex & WS_EX_LAYERED.0, 0, "LAYERED only in click-through");
+    for hwnd in [r.card.hwnd(), r.card.visual_hwnd()] {
+        let (s, ex) = (style_of(hwnd, GWL_STYLE), style_of(hwnd, GWL_EXSTYLE));
+        assert_ne!(s & WS_POPUP.0, 0, "WS_POPUP");
+        assert_ne!(ex & WS_EX_TOOLWINDOW.0, 0, "WS_EX_TOOLWINDOW");
+        assert_ne!(ex & WS_EX_NOACTIVATE.0, 0, "WS_EX_NOACTIVATE");
+        assert_ne!(ex & WS_EX_TOPMOST.0, 0, "WS_EX_TOPMOST");
+        assert_ne!(ex & WS_EX_LAYERED.0, 0, "WS_EX_LAYERED");
+    }
+    // Only the visual window ignores input; the grip takes it.
+    let through = WS_EX_TRANSPARENT.0 | WS_EX_NOREDIRECTIONBITMAP.0;
     assert_eq!(
-        ex & WS_EX_TRANSPARENT.0,
-        0,
-        "TRANSPARENT only in click-through"
+        style_of(r.card.visual_hwnd(), GWL_EXSTYLE) & through,
+        through
     );
+    assert_eq!(ex_style(&r) & through, 0);
 }
 
 #[test]
-fn click_through_adds_and_removes_layered_transparent() {
+fn click_through_hides_and_shows_the_grip() {
     let r = rig_or_skip!(false, true);
-    let both = WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0;
+    let shown = |want: bool| {
+        let t0 = Instant::now();
+        // SAFETY: plain query on our window.
+        while unsafe { IsWindowVisible(r.card.hwnd()) }.as_bool() != want {
+            assert!(
+                t0.elapsed() < Duration::from_secs(5),
+                "grip shown != {want}"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    shown(true);
     r.card.set_click_through(true).expect("on");
-    let t0 = Instant::now();
-    while ex_style(&r) & both != both && t0.elapsed() < Duration::from_secs(5) {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!(ex_style(&r) & both, both, "both set in click-through");
+    shown(false);
+    // SAFETY: plain query on our window.
+    assert!(unsafe { IsWindowVisible(r.card.visual_hwnd()) }.as_bool());
     assert_ne!(ex_style(&r) & WS_EX_TOPMOST.0, 0, "still topmost");
     r.card.set_click_through(false).expect("off");
-    let t0 = Instant::now();
-    while ex_style(&r) & both != 0 && t0.elapsed() < Duration::from_secs(5) {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!(ex_style(&r) & both, 0, "both gone after click-through off");
+    shown(true);
 }
 
 #[test]
-fn click_through_from_config_has_layered_and_transparent() {
+fn click_through_from_config_hides_the_grip() {
     let r = rig_or_skip!(true, true);
-    let both = WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0;
-    assert_eq!(ex_style(&r) & both, both);
+    // SAFETY: plain queries on our windows.
+    unsafe {
+        assert!(!IsWindowVisible(r.card.hwnd()).as_bool());
+        assert!(IsWindowVisible(r.card.visual_hwnd()).as_bool());
+    }
 }
 
 #[test]
@@ -226,6 +244,7 @@ fn first_event_accepted(r: &Rig) -> bool {
             assert_eq!(affinity(r), Ok(WDA_NONE.0));
             false
         }
+        other => panic!("unexpected event {other:?}"),
     }
 }
 
@@ -319,14 +338,17 @@ fn capture_session_never_includes_secondary_windows() {
     assert!(!src.contains("IncludeSecondaryWindows"));
 }
 
+/// The only timer is the one that keeps frames coming inside the modal move/size loop; it is
+/// killed when the loop ends and never re-raises windows.
 #[test]
 fn no_timer_based_z_order_refresh() {
-    for (name, src) in [
-        ("window.rs", include_str!("../src/window.rs")),
-        ("host.rs", include_str!("../src/host.rs")),
-    ] {
-        // Built at runtime so this file's own text does not matter; the sources are checked.
-        let needle = ["Set", "Timer"].concat();
-        assert!(!src.contains(&needle), "{name} must not use {needle}");
-    }
+    // Built at runtime so this file's own text does not matter; the sources are checked.
+    let needle = ["Set", "Timer("].concat();
+    assert!(!include_str!("../src/host.rs").contains(&needle));
+    let window = include_str!("../src/window.rs");
+    assert_eq!(window.matches(&needle).count(), 1);
+    assert!(window.contains("KillTimer(Some(hwnd), MODAL_TIMER)"));
+    let handler = window.split("WM_TIMER if").nth(1).expect("timer handler");
+    let handler = &handler[..handler.find("WM_MOVING").expect("next arm")];
+    assert!(!handler.contains("topmost"));
 }
