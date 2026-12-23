@@ -62,6 +62,7 @@ flowchart LR
 |---|---|
 | `crates/together-capture` | находит окна, захватывает одно из них, замечает замершее видео |
 | `crates/together-detect` | находит плитки камер по картинке; ищет лица своей реализацией сети YuNet, без сторонней библиотеки |
+| `crates/together-camera` | камера «Together» для Discord и других программ (в работе, [ADR-0009](docs/adr/0009-direct-cameras.md)) |
 | `crates/together-overlay` | рисует карточки: формы, тень, украшения, маски (Direct3D 11, DirectComposition) |
 | `crates/together-system` | настройки, трей, горячие клавиши, автозапуск, один экземпляр |
 | `app` | автопилот и окно на Slint |
