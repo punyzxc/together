@@ -102,7 +102,7 @@ pub struct Sender(Memory);
 
 impl Sender {
     pub fn new() -> Result<Sender> {
-        Self::named(NAME)
+        Self::named(&name())
     }
 
     /// For tests, which must not meddle with the real camera.
@@ -150,9 +150,14 @@ impl Drop for Sender {
 }
 
 /// The side of the programs that watch.
-pub(crate) struct Receiver(Memory);
+pub struct Receiver(Memory);
 
 impl Receiver {
+    /// The pictures of the running Together.
+    pub fn new() -> Result<Receiver> {
+        Self::named(&name())
+    }
+
     pub fn named(name: &str) -> Result<Receiver> {
         Memory::open(name).map(Receiver)
     }
@@ -192,8 +197,8 @@ impl Receiver {
     }
 }
 
-/// The name of the memory the filter reads from. Tests set another one.
-pub(crate) fn name() -> String {
+/// The name of the memory. Tests set another one, so that they never meet the real camera.
+fn name() -> String {
     std::env::var("TOGETHER_CAMERA_MEMORY").unwrap_or_else(|_| NAME.into())
 }
 

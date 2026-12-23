@@ -124,7 +124,11 @@ impl Painter {
                     let (u, v) = (x as f32 / tw as f32, y as f32 / th as f32);
                     let sway = (phase as f32 * std::f32::consts::TAU / PHASES as f32).sin() * 0.03;
                     let d = ((u - 0.5 - sway) * 1.8).hypot(v - 0.75);
-                    let shelf = ((x / 37 + y / 29) % 3) as f32 * 22.0;
+                    // Everybody sits in a room of his own.
+                    let shelf = match i {
+                        0 => ((x / 37 + y / 29) % 3) as f32 * 22.0,
+                        _ => ((x / 90 + y / 60) % 2) as f32 * 60.0,
+                    };
                     let base = 90.0 + 70.0 * u + 40.0 * v + shelf;
                     let c = if d < 0.42 { 60.0 + 200.0 * d } else { base };
                     let c = c.clamp(0.0, 255.0) as u8;
@@ -138,10 +142,12 @@ impl Painter {
             }
         }
         // Everybody has a face (a painting, see the fixtures of together-detect).
-        for t in SCENES[scene as usize] {
-            let k = (t[3] as f32 * 0.55 / 180.0).max(1.0);
+        for (i, t) in SCENES[scene as usize].iter().enumerate() {
+            // Nobody sits like the other.
+            let (part, side) = [(0.55, 0), (0.62, 70)][i.min(1)];
+            let k = (t[3] as f32 * part / 180.0).max(1.0);
             let (w, h) = ((160.0 * k) as usize, (180.0 * k) as usize);
-            let (x0, y0) = (t[0] + (t[2] - w) / 2 + phase * 2, t[1] + t[3] / 5);
+            let (x0, y0) = (t[0] + (t[2] - w) / 2 + phase * 2 + side, t[1] + t[3] / 5);
             for y in 0..h {
                 for x in 0..w {
                     let (u, v) = ((x as f32 / k) as usize, (y as f32 / k) as usize);
@@ -184,6 +190,14 @@ impl Painter {
             let _ = self.chain.Present(0, DXGI_PRESENT(0));
         }
     }
+}
+
+/// What the camera behind tile `i` of a scene sees at moment `n`: its size and pixels.
+pub fn tile(scene: u32, i: usize, n: u64) -> ((u32, u32), Vec<u8>) {
+    let [x, y, w, h] = SCENES[scene as usize][i];
+    let all = Painter::draw(scene, n as usize % PHASES);
+    let rows = (y..y + h).flat_map(|r| &all[(r * W + x) * 4..(r * W + x + w) * 4]);
+    ((w as u32, h as u32), rows.copied().collect())
 }
 
 /// An own window, off-screen, no-activate. Closed on drop.
@@ -281,7 +295,8 @@ impl Drop for CallWindow {
 pub struct Seen {
     pub state: State,
     pub cards: usize,
-    pub spots: [Option<CardBounds>; 6],
+    pub slots: Vec<usize>,
+    pub spots: [Option<CardBounds>; 7],
     pub still: Option<(u32, u32)>,
     pub sleepy: bool,
 }
@@ -313,7 +328,10 @@ pub fn sink(seen: &Arc<Mutex<Seen>>) -> Sink {
         let mut s = seen.lock().unwrap();
         match u {
             Update::State(v) => s.state = v,
-            Update::Cards(slots) => s.cards = slots.len(),
+            Update::Cards(slots) => {
+                s.cards = slots.len();
+                s.slots = slots;
+            }
             Update::Moved { slot, bounds } => s.spots[slot] = Some(bounds),
             Update::Sleepy(v) => s.sleepy = v,
             Update::Still(i) => s.still = i.map(|i| (i.width, i.height)),

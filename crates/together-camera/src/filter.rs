@@ -1,7 +1,7 @@
 //! The DirectShow side: a source filter with one output pin that delivers the pictures.
 
 use crate::media::{free, placeholder, Format, FORMATS, FRAME, PICTURE};
-use crate::share::{name, Receiver};
+use crate::share::Receiver;
 use std::ffi::c_void;
 use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -142,7 +142,7 @@ fn deliver(
 ) {
     // SAFETY: this thread only uses free-threaded objects; balanced below.
     let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
-    let from = Receiver::named(&name()).ok();
+    let from = Receiver::new().ok();
     let empty = placeholder();
     let mut picture = empty.clone();
     let start = Instant::now();

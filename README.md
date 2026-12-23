@@ -28,7 +28,7 @@
 
 ## Приватность
 
-Together смотрит только на окно звонка и только после вашего нажатия или согласия. Кадры не записываются на диск и никуда не отправляются. Микрофон и камера не нужны, аккаунта, сервера и телеметрии нет. Программа не меняет Discord и не использует его закрытые интерфейсы; с вашего согласия она может его перезапустить.
+Together смотрит только на окно звонка и только после вашего нажатия или согласия. Кадры не записываются на диск и никуда не отправляются. Вашу камеру программа открывает, только если вы включили «Свою камеру», и только пока её смотрит звонок: картинка с маской уходит в ту программу, где вы выбрали камеру «Together». Микрофон не нужен, аккаунта, сервера и телеметрии нет. Программа не меняет Discord и не использует его закрытые интерфейсы; с вашего согласия она может его перезапустить.
 
 ## Сколько это стоит компьютеру
 
@@ -62,7 +62,7 @@ flowchart LR
 |---|---|
 | `crates/together-capture` | находит окна, захватывает одно из них, замечает замершее видео |
 | `crates/together-detect` | находит плитки камер по картинке; ищет лица своей реализацией сети YuNet, без сторонней библиотеки |
-| `crates/together-camera` | камера «Together» для Discord и других программ (в работе, [ADR-0009](docs/adr/0009-direct-cameras.md)) |
+| `crates/together-camera` | камера «Together» для Discord и других программ: маску видят все в звонке ([ADR-0009](docs/adr/0009-direct-cameras.md)) |
 | `crates/together-overlay` | рисует карточки: формы, тень, украшения, маски (Direct3D 11, DirectComposition) |
 | `crates/together-system` | настройки, трей, горячие клавиши, автозапуск, один экземпляр |
 | `app` | автопилот и окно на Slint |
@@ -100,7 +100,7 @@ Together shows the cameras of a running Discord call on top of a game, a film or
 
 Press "Show the cameras" once. Together finds the Discord window, finds the people in it (faces first, then the picture around them) and turns each person into a floating card that you can move, resize, reshape and decorate, or put a mask on. From then on it waits for calls by itself and takes the cards away when a call ends.
 
-**Privacy.** Only the call window is captured, after your action or consent. Frames are never saved or sent. No microphone or camera access, no account, no server, no telemetry, no tampering with Discord.
+**Privacy.** Only the call window is captured, after your action or consent. Frames are never saved or sent. Your own camera is only opened if you turned "Own camera" on, and only while a call watches it: the picture with the mask goes to the program in which you chose the camera "Together". No microphone, no account, no server, no telemetry, no tampering with Discord.
 
 **Cost.**
 

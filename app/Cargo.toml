@@ -18,6 +18,7 @@ path = "src/main.rs"
 together-core.workspace = true
 together-capture = { path = "../crates/together-capture" }
 together-detect = { path = "../crates/together-detect" }
+together-camera = { path = "../crates/together-camera" }
 together-overlay = { path = "../crates/together-overlay" }
 together-system = { path = "../crates/together-system" }
 # Winit window + software renderer: no OpenGL/Skia stack, smaller exe, no GPU contention with

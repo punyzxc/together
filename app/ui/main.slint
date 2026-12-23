@@ -1,7 +1,7 @@
 import { AboutSlint, Palette } from "std-widgets.slint";
 import { Theme, Motion } from "../../design/v3/ui/tokens.slint";
 import { Icons } from "../../design/v2/ui/icons.slint";
-import { Words, MainButton, PlainButton, IconButton, PickTile, Segments, Slider, SwitchRow, Choice, Pressable } from "parts.slint";
+import { Words, MainButton, PlainButton, PickRow, IconButton, PickTile, Segments, Slider, SwitchRow, Choice, Pressable } from "parts.slint";
 import { Tr } from "tr.slint";
 
 export { Theme, Tr }
@@ -124,6 +124,10 @@ export component MainWindow inherits Window {
     in property <float> still-aspect;
     in property <[Mark]> marks;
     in property <bool> by-hand;
+    in property <bool> own;                  // Together uses the own camera
+    in property <string> own-note;           // why it gives no picture
+    in property <[string]> cameras;
+    in property <int> camera;
     in property <bool> sleepy;               // Discord will stop drawing under other windows
 
     callback main-action();
@@ -142,6 +146,9 @@ export component MainWindow inherits Window {
     callback set-subtitles(bool);
     callback set-alive-mode(bool);
     callback set-private(bool);
+    callback open-own();
+    callback own-switched(bool);
+    callback pick-camera(int);
     callback set-smooth(int);
     callback set-theme(int);
     callback set-language(int);
@@ -211,6 +218,10 @@ export component MainWindow inherits Window {
                 Words { text: root.hint; font-size: Theme.t-small; color: Theme.on-warning; }
             }
         }
+        if root.own-note != "": Rectangle {
+            background: Theme.warning; border-radius: Theme.r-tile;
+            VerticalLayout { padding: 10px; Words { text: root.own-note; font-size: Theme.t-small; color: Theme.on-warning; } }
+        }
         if root.sleepy: Rectangle {
             background: Theme.tile; border-radius: Theme.r-tile;
             HorizontalLayout {
@@ -244,7 +255,7 @@ export component MainWindow inherits Window {
             Hint { text: Tr.size; vertical-alignment: center; }
             Slider { horizontal-stretch: 1; label: Tr.size; value: root.size; moved(v) => { root.size-moved(v); } }
         }
-        if root.status == Status.live && !root.sleepy: Row {
+        if root.status == Status.live && !root.sleepy && root.own-note == "": Row {
             title: Tr.place;
             for s[i] in [Tr.place-corners, Tr.place-right, Tr.place-left, Tr.place-top]: PlaceTile { label: s; kind: i; clicked => { root.pick-place(i); } }
         }
@@ -260,6 +271,7 @@ export component MainWindow inherits Window {
             list := VerticalLayout {
                 width: 100%;
                 padding-left: Theme.gutter; padding-right: Theme.gutter; padding-bottom: Theme.gutter;
+                SwitchRow { title: Tr.own; hint: Tr.own-hint; on: root.own; flipped(v) => { root.open-own(); } }
                 SwitchRow { title: Tr.auto; hint: Tr.auto-hint; on: root.auto-show; flipped(v) => { root.set-auto-show(v); } }
                 SwitchRow { title: Tr.autostart; on: root.autostart; flipped(v) => { root.set-autostart(v); } }
                 SwitchRow { title: Tr.alive; hint: Tr.alive-hint; on: root.alive; flipped(v) => { root.set-alive-mode(v); } }
@@ -326,6 +338,33 @@ export component MainWindow inherits Window {
             Rectangle { vertical-stretch: 1; }
             MainButton { text: Tr.wake-now; clicked => { root.wake-now(); } }
             PlainButton { text: Tr.wake-later; clicked => { root.wake-later(); } }
+        }
+    }
+
+    // ------------------------------------------------------------ own camera
+    if root.page == 5: VerticalLayout {
+        Header { title: Tr.own-title; back => { root.page = 1; } }
+        VerticalLayout {
+            vertical-stretch: 1; padding: Theme.gutter; padding-top: 6px; spacing: 10px;
+            Words { text: Tr.own-text; }
+            Words { text: Tr.own-step; }
+            Words { text: Tr.own-private; font-size: Theme.t-small; color: Theme.text-soft; }
+            if root.cameras.length > 1: Hint { text: Tr.own-which; }
+            if root.cameras.length > 1: Flickable {
+                vertical-stretch: 1; min-height: 46px;
+                content-height: which.preferred-height;
+                which := VerticalLayout {
+                    width: 100%; alignment: start; spacing: 6px;
+                    for c[i] in root.cameras: PickRow { text: c; checked: root.camera == i; clicked => { root.pick-camera(i); } }
+                }
+            }
+            if root.cameras.length <= 1: Rectangle { vertical-stretch: 1; }
+            if root.own-note != "": Rectangle {
+                background: Theme.warning; border-radius: Theme.r-tile;
+                VerticalLayout { padding: 10px; Words { text: root.own-note; font-size: Theme.t-small; color: Theme.on-warning; } }
+            }
+            if !root.own: MainButton { text: Tr.own-on; clicked => { root.own-switched(true); } }
+            if root.own: PlainButton { text: Tr.own-off; clicked => { root.own-switched(false); } }
         }
     }
 

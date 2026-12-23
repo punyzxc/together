@@ -129,6 +129,46 @@ fn differs(a: &[f32], b: &[f32]) -> bool {
     much.count() * 50 > a.len()
 }
 
+/// How alike two pictures of the size [`GLANCE`] are, `1` for the same one, about `0` for two
+/// that have nothing to do with each other. Light and contrast do not matter, and neither does
+/// it if one is mirrored: calls show people their own picture that way.
+pub fn alike(a: &[u8], b: &[u8]) -> f32 {
+    // Every room is lighter at the lamp and darker where somebody sits. What tells rooms apart
+    // are the things in them, so every point is compared with its surroundings.
+    let level = |v: &[u8]| -> Vec<f32> {
+        let v = brightness(v);
+        let (w, h) = (GLANCE.0 as usize, GLANCE.1 as usize);
+        if v.len() != w * h {
+            return Vec::new();
+        }
+        let around = |x: usize, y: usize| {
+            let (xs, ys) = (
+                x.saturating_sub(3)..(x + 4).min(w),
+                y.saturating_sub(3)..(y + 4).min(h),
+            );
+            let n = xs.len() * ys.len();
+            let sum: f32 = ys
+                .flat_map(|y| xs.clone().map(move |x| y * w + x))
+                .map(|i| v[i])
+                .sum();
+            sum / n as f32
+        };
+        (0..w * h).map(|i| v[i] - around(i % w, i / w)).collect()
+    };
+    let (a, b) = (level(a), level(b));
+    if a.len() != b.len() || a.is_empty() {
+        return 0.0;
+    }
+    let w = GLANCE.0 as usize;
+    let dot = |x: &[f32], y: &[f32]| x.iter().zip(y).map(|(x, y)| x * y).sum::<f32>();
+    let turned: Vec<f32> = b.chunks(w).flat_map(|r| r.iter().rev().copied()).collect();
+    let size = (dot(&a, &a) * dot(&b, &b)).sqrt();
+    if size < 1e-3 {
+        return 0.0; // nothing to see in one of them
+    }
+    dot(&a, &b).max(dot(&a, &turned)) / size
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -170,6 +210,24 @@ mod tests {
         assert_eq!(p.glance(&picture(12, 60), at(110)), Next::Wait);
         assert!(!p.quick(at(500)));
         assert_eq!(p.glance(&picture(10, 60), at(500)), Next::Look);
+    }
+
+    #[test]
+    fn the_same_picture_is_known_again() {
+        let (a, other) = (picture(3, 60), picture(20, 60));
+        assert!(alike(&a, &picture(3, 25)) > 0.98, "only darker");
+        let later = alike(&a, &picture(4, 60));
+        assert!(later > 0.4, "a little later: {later}");
+        let mirrored: Vec<u8> = a
+            .chunks(GLANCE.0 as usize * 4)
+            .flat_map(|r| r.chunks(4).rev().flatten().copied())
+            .collect();
+        assert!(alike(&a, &mirrored) > 0.98);
+        assert!(alike(&a, &picture(14, 60)) < 0.3, "somebody else");
+        assert!(alike(&a, &other) < 1.0);
+        assert_eq!(alike(&a, &[0; 4]), 0.0);
+        let black = vec![0; a.len()];
+        assert_eq!(alike(&a, &black), 0.0);
     }
 
     #[test]

@@ -6,6 +6,10 @@
 //! for a call it is woken by window events. While cards are shown it looks at the layout of the
 //! call every two seconds; faces are searched only for people who wear a mask.
 
+mod own;
+
+pub use own::ME;
+
 use crate::awake;
 use crate::cover::{self, FrontWatcher};
 use crate::light::LightMeter;
@@ -23,8 +27,8 @@ use together_capture::discovery::{
     enumerate, SourceCandidate, SourceEvent, SourceKind, SourceWatcher,
 };
 use together_capture::{
-    CaptureConfig, CaptureError, CaptureEvent, CaptureSession, FrameSnapshot, FreezeState,
-    GpuDevice, RegionSampler, SampleImage,
+    CaptureConfig, CaptureError, CaptureEvent, CaptureSession, FaultCallback, FrameSnapshot,
+    FreezeState, GpuDevice, RegionSampler, SampleImage, Webcam, WebcamFault,
 };
 use together_core::{ContentSize, RegionRect, Shape, SourceState};
 use together_detect::{CameraFinder, FrameRef, Head, HeadTracker, MeshNet};
@@ -86,8 +90,16 @@ pub struct Outfit {
     pub mask: Option<Arc<Costume>>,
 }
 
+/// Which camera is the own one; without an id the first.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct OwnCamera {
+    pub id: Option<String>,
+}
+
 #[derive(Clone)]
 pub struct Prefs {
+    /// The user wants Together to use the own camera.
+    pub own: Option<OwnCamera>,
     /// 15, 30 or 60.
     pub fps: u32,
     pub look: CardLook,
@@ -133,6 +145,10 @@ pub enum Cmd {
     Wake,
     /// A new frame, when somebody wears a mask.
     Frame,
+    /// The same from the own camera, and its first one.
+    OwnFrame,
+    /// The own camera with this number stopped.
+    OwnFault(u64, WebcamFault),
     /// Behave as if the graphics card was reset: also what the tests use.
     LoseGraphics,
     Quit,
@@ -155,11 +171,16 @@ pub enum Update {
     Choices(Vec<SourceCandidate>),
     /// The call window will stop drawing once it is covered.
     Sleepy(bool),
+    /// Why the own camera gives no picture; `None`: it does, or nobody watches it.
+    Own(Option<WebcamFault>),
 }
 
 pub type Sink = Box<dyn Fn(Update) + Send>;
 /// Lists the windows a call could be in, best first.
 pub type Finder = Box<dyn Fn() -> Vec<SourceCandidate> + Send>;
+
+/// The graphics card, which camera, and whom to tell if it fails.
+pub type OpenCamera = Box<dyn Fn(Arc<GpuDevice>, Option<String>, FaultCallback) -> Webcam + Send>;
 
 /// What the pilot sees and does outside; the tests bring their own.
 pub struct World {
@@ -172,6 +193,8 @@ pub struct World {
     /// Restarts the application of this window so that it stays awake. The flag says whether
     /// the user asked for it now; false if nothing was done.
     pub wake: Box<dyn Fn(isize, bool) -> bool + Send>,
+    /// Opens the own camera.
+    pub camera: OpenCamera,
     /// Builds the face engine once somebody wears a mask.
     pub masks: Box<dyn Fn() -> MeshNet + Send>,
 }
@@ -183,6 +206,7 @@ impl World {
             screens: Box::new(cover::screens),
             sleeps: Box::new(awake::sleeps),
             wake: Box::new(awake::wake),
+            camera: Box::new(Webcam::start),
             masks: Box::new(MeshNet::new),
         }
     }
@@ -218,6 +242,7 @@ impl Pilot {
             screens: Box::new(move || vec![everywhere]),
             sleeps: Box::new(|_| false),
             wake: Box::new(|_, _| false),
+            camera: Box::new(Webcam::start),
             masks: Box::new(MeshNet::new),
         };
         Self::with(prefs, sink, world, watch)
@@ -294,6 +319,12 @@ impl Drop for Pilot {
 struct Card {
     handle: CardHandle,
     region: RegionRect,
+    face: Face,
+    masked: bool,
+}
+
+/// What is known about the head of one person who wears a mask.
+struct Face {
     head: HeadTracker,
     light: LightMeter,
     /// Time of the frame of the last look at the head.
@@ -301,7 +332,27 @@ struct Card {
     pose: Option<HeadPose>,
     /// When to look again.
     pace: Pace,
-    masked: bool,
+}
+
+impl Default for Face {
+    fn default() -> Self {
+        Face {
+            head: HeadTracker::without_expression(),
+            light: LightMeter::default(),
+            looked: None,
+            pose: None,
+            pace: Pace::default(),
+        }
+    }
+}
+
+/// Everything that is needed to look at a face.
+struct Eyes<'a> {
+    faces: &'a mut RegionSampler,
+    glances: &'a mut RegionSampler,
+    net: &'a mut MeshNet,
+    cameras: &'a mut CameraFinder,
+    started: Instant,
 }
 
 struct Call {
@@ -363,6 +414,8 @@ struct Worker {
     /// The call window stops drawing once it is covered.
     sleepy: bool,
     woken: Option<Instant>,
+    own: own::Own,
+    own_at: Option<Instant>,
 }
 
 fn is_minimized(hwnd: isize) -> bool {
@@ -426,6 +479,8 @@ impl Worker {
             covered: false,
             sleepy: false,
             woken: None,
+            own: own::Own::default(),
+            own_at: Some(now),
         }
     }
 
@@ -454,7 +509,8 @@ impl Worker {
 
     fn run(&mut self, rx: &Receiver<Cmd>) {
         loop {
-            let due = [self.look_at, self.face_at].into_iter().flatten().min();
+            let due = [self.look_at, self.face_at, self.own_at];
+            let due = due.into_iter().flatten().min();
             let cmd = match due {
                 Some(at) => rx.recv_timeout(at.saturating_duration_since(Instant::now())),
                 None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
@@ -465,6 +521,9 @@ impl Worker {
                 Err(RecvTimeoutError::Timeout) => {}
             }
             let now = Instant::now();
+            if self.own_at.is_some_and(|t| t <= now) {
+                self.own_tick();
+            }
             if self.look_at.is_some_and(|t| t <= now) {
                 self.look_at = None;
                 self.look();
@@ -502,7 +561,8 @@ impl Worker {
                 self.on = false;
                 self.picked = None;
                 self.hang_up();
-                self.gpu = None; // gives the memory back
+                self.own_card();
+                self.rest();
                 self.watcher = None;
                 self.front = None;
                 self.look_at = None;
@@ -550,6 +610,8 @@ impl Worker {
             }
             Cmd::Wake => self.wake(),
             Cmd::Frame => self.faces(),
+            Cmd::OwnFrame => self.own_frame(),
+            Cmd::OwnFault(id, f) => self.own_fault(id, f),
             Cmd::LoseGraphics => self.restart_graphics(),
             Cmd::Quit => {}
         }
@@ -695,7 +757,32 @@ impl Worker {
     }
 
     /// The driver was reset or the drawing thread is gone: start over in a moment.
+    /// Gives the graphics memory back if nothing is shown.
+    fn rest(&mut self) {
+        if self.cards.is_empty() && self.call.is_none() && !self.own.runs() {
+            self.gpu = None;
+        }
+        if !self.own.wears_mask() && !self.cards.values().any(|c| c.masked) {
+            self.mesh = None;
+        }
+    }
+
+    /// Tells the window which cards there are.
+    fn report(&self) {
+        let own = self.own.card().map(|_| ME);
+        let slots = self.cards.keys().copied().chain(own).collect();
+        (self.sink)(Update::Cards(slots));
+    }
+
+    /// The people changed without the call changing.
+    fn deal_again(&mut self) {
+        if self.call.is_some() && !self.people.is_empty() {
+            self.look_in(LOOK_SOON);
+        }
+    }
+
     fn restart_graphics(&mut self) {
+        self.own_close();
         self.hang_up();
         self.gpu = None;
         self.tried.clear();
@@ -734,9 +821,11 @@ impl Worker {
         self.face_at = None;
         self.eager.store(false, Ordering::SeqCst);
         self.faced = 0;
-        self.mesh = None;
+        if !self.own.wears_mask() {
+            self.mesh = None;
+        }
         if had {
-            (self.sink)(Update::Cards(Vec::new()));
+            self.report();
         }
         if matches!(self.state, State::Frozen | State::Minimized) {
             self.set_state(State::Looking); // that was about the old window
@@ -887,7 +976,7 @@ impl Worker {
             // There is a window that would not open: try again soon.
             let nothing = self.candidates().is_empty();
             if nothing {
-                self.gpu = None; // waiting may take hours: give the memory back
+                self.rest(); // waiting may take hours: give the memory back
             }
             let calm = self.watcher.is_none() || !nothing;
             return self.look_in(if calm { LOOK_CALM } else { LOOK_RARE });
@@ -944,6 +1033,7 @@ impl Worker {
                     bgra: &img.bgra,
                 };
                 self.people.look(&view, &mut self.cameras);
+                self.find_twins(&img);
                 if let Some(c) = &mut self.call {
                     c.looked = generation;
                 }
@@ -992,9 +1082,12 @@ impl Worker {
 
     // ------------------------------------------------------------ cards
 
-    fn card_aspect(&self, region: RegionRect) -> f32 {
+    fn card_aspect(&self, slot: usize, region: RegionRect) -> f32 {
         if let Some(a) = shape_aspect(self.prefs.look.shape) {
             return a;
+        }
+        if slot == ME {
+            return self.own.aspect().clamp(0.75, 2.4);
         }
         let size = self.call.as_ref().map(|c| c.session.content_size());
         size.and_then(|s| region.aspect_on(s))
@@ -1003,9 +1096,14 @@ impl Worker {
     }
 
     /// Makes the cards match the people.
+    /// The people of the call without the user, who has an own card.
+    fn others(&self) -> impl Iterator<Item = (usize, RegionRect)> + '_ {
+        let all = self.people.shown().map(|p| (p.slot, p.region));
+        all.filter(|(slot, _)| !self.own.is_twin(*slot))
+    }
+
     fn deal(&mut self) {
-        let people: Vec<(usize, RegionRect)> =
-            self.people.shown().map(|p| (p.slot, p.region)).collect();
+        let people: Vec<(usize, RegionRect)> = self.others().collect();
         let before = self.cards.len();
         self.cards
             .retain(|slot, _| people.iter().any(|(s, _)| s == slot));
@@ -1024,9 +1122,16 @@ impl Worker {
             }
         }
         if !fresh.is_empty() {
-            let spots = self.free_spots(&people);
+            let mut all = people.clone();
+            all.extend(self.own.card().map(|_| (ME, RegionRect::FULL)));
+            let spots = self.free_spots(&all);
             for (slot, region) in fresh {
-                match self.create_card(slot, region, spots[&slot]) {
+                let state = self.call.as_ref().map(|c| c.session.state());
+                let state = state.unwrap_or(SourceState::Live);
+                let Some(frames) = self.gpu().map(|g| g.slot.clone()) else {
+                    return self.restart_graphics();
+                };
+                match self.create_card(slot, region, spots[&slot], frames, state) {
                     Ok(card) => {
                         self.cards.insert(slot, card);
                         changed = true;
@@ -1037,9 +1142,11 @@ impl Worker {
         }
         if changed {
             self.pace();
-            (self.sink)(Update::Cards(self.cards.keys().copied().collect()));
+            self.report();
         }
-        if self.cards.is_empty() {
+        let only_me =
+            self.cards.is_empty() && self.people.shown().any(|p| self.own.is_twin(p.slot));
+        if self.cards.is_empty() && !only_me {
             if self.people.unsettled() {
                 self.look_in(LOOK_SOON);
             } else if self.state == State::Live {
@@ -1061,7 +1168,10 @@ impl Worker {
     fn free_spots(&self, people: &[(usize, RegionRect)]) -> BTreeMap<usize, CardBounds> {
         let sizes: Vec<(u32, u32)> = people
             .iter()
-            .map(|(_, r)| spots::size(self.prefs.area, self.prefs.size, self.card_aspect(*r)))
+            .map(|(s, r)| {
+                let aspect = self.card_aspect(*s, *r);
+                spots::size(self.prefs.area, self.prefs.size, aspect)
+            })
             .collect();
         let auto = spots::arrange(
             self.prefs.arrange,
@@ -1093,12 +1203,10 @@ impl Worker {
         slot: usize,
         region: RegionRect,
         at: CardBounds,
+        frames: FrameSlot,
+        state: SourceState,
     ) -> Result<Card, OverlayError> {
         let prefs = self.prefs.clone();
-        let state = self
-            .call
-            .as_ref()
-            .map_or(SourceState::Live, |c| c.session.state());
         let g = self.gpu().ok_or(OverlayError::HostGone)?;
         let handle = g.host.create_card(CardConfig {
             position: (at.x, at.y),
@@ -1110,17 +1218,13 @@ impl Worker {
             aspect_lock: true,
             click_through: prefs.click_through,
             visible: false,
-            frames: g.slot.clone(),
+            frames,
         })?;
         handle.set_look(prefs.look)?;
         let mut card = Card {
             handle,
             region,
-            head: HeadTracker::without_expression(),
-            light: LightMeter::default(),
-            looked: None,
-            pose: None,
-            pace: Pace::default(),
+            face: Face::default(),
             masked: false,
         };
         dress(&mut card, prefs.outfits.get(slot))?;
@@ -1145,7 +1249,7 @@ impl Worker {
         if catch_unwind(AssertUnwindSafe(|| self.follow_faces())).is_err() {
             self.mesh = None;
             for c in self.cards.values_mut().filter(|c| c.masked) {
-                c.pose = None;
+                c.face.pose = None;
                 let _ = c.handle.set_head(None, now);
             }
             self.face_at = Some(Instant::now() + MASKS_REST);
@@ -1207,7 +1311,8 @@ impl Worker {
                 let _ = g.host.set_click_through_all(p.click_through);
             }
         }
-        for (slot, card) in &mut self.cards {
+        let own = self.own.card_mut().map(|c| (&ME, c));
+        for (slot, card) in self.cards.iter_mut().chain(own) {
             if old.look != p.look {
                 let _ = card.handle.set_look(p.look);
             }
@@ -1215,6 +1320,12 @@ impl Worker {
                 let _ = card.handle.set_fps(fps_cap(p.fps));
             }
             let _ = dress(card, p.outfits.get(*slot));
+        }
+        self.own_dress();
+        if old.own != p.own {
+            self.own_close();
+            self.own.forgive();
+            self.own_at = Some(Instant::now());
         }
         let resized = (old.size - p.size).abs() > f32::EPSILON
             || shape_aspect(old.look.shape) != shape_aspect(p.look.shape);
@@ -1228,16 +1339,16 @@ impl Worker {
     /// people whose camera is off now.
     fn resize(&mut self) {
         let area = self.prefs.area;
-        let slots = self.prefs.spots.len().max(MAX_PEOPLE);
+        let slots = self.prefs.spots.len().max(ME + 1);
         for slot in 0..slots {
-            let card = self.cards.get(&slot);
+            let card = self.card(slot);
             let now = card.and_then(|c| c.handle.bounds());
             let saved = self.prefs.spots.get(slot).copied().flatten();
             let Some(b) = now.or(saved) else {
                 continue;
             };
             let aspect = match card {
-                Some(c) => self.card_aspect(c.region),
+                Some(c) => self.card_aspect(slot, c.region),
                 None => shape_aspect(self.prefs.look.shape).unwrap_or(16.0 / 9.0),
             };
             let size = spots::size(area, self.prefs.size, aspect);
@@ -1247,15 +1358,24 @@ impl Worker {
 
     fn arrange(&mut self) {
         self.prefs.spots.clear();
-        let people: Vec<_> = self.cards.iter().map(|(s, c)| (*s, c.region)).collect();
+        let mut people: Vec<_> = self.cards.iter().map(|(s, c)| (*s, c.region)).collect();
+        people.extend(self.own.card().map(|_| (ME, RegionRect::FULL)));
         for (slot, bounds) in self.free_spots(&people) {
             self.put(slot, bounds);
         }
     }
 
     /// Moves the card of `slot`, if there is one, and remembers the place.
+    fn card(&self, slot: usize) -> Option<&Card> {
+        if slot == ME {
+            self.own.card()
+        } else {
+            self.cards.get(&slot)
+        }
+    }
+
     fn put(&mut self, slot: usize, bounds: CardBounds) {
-        if let Some(card) = self.cards.get(&slot) {
+        if let Some(card) = self.card(slot) {
             let _ = card.handle.resize(bounds.width, bounds.height);
             let _ = card.handle.move_to(bounds.x, bounds.y);
         }
@@ -1273,8 +1393,10 @@ impl Worker {
     fn overlay_event(&mut self, ev: OverlayEvent) {
         match ev {
             OverlayEvent::Moved { card, bounds } => {
-                let slot = self.cards.iter().find(|(_, c)| c.handle.id() == card);
-                if let Some((&slot, _)) = slot {
+                let slots = self.cards.keys().copied().chain([ME]);
+                let mut slots = slots.collect::<Vec<_>>().into_iter();
+                let of = |s: &usize| self.card(*s).is_some_and(|c| c.handle.id() == card);
+                if let Some(slot) = slots.find(of) {
                     self.placed(slot, bounds);
                 }
             }
@@ -1294,7 +1416,9 @@ impl Worker {
             return;
         };
         if !self.cards.values().any(|c| c.masked) {
-            self.mesh = None; // gives the memory back
+            if !self.own.wears_mask() {
+                self.mesh = None; // gives the memory back
+            }
             return;
         }
         let net = self.mesh.get_or_insert_with(|| (self.world.masks)());
@@ -1303,83 +1427,17 @@ impl Worker {
             return;
         };
         self.faced = frame.generation;
-        let at = frame.at;
-        let now = at.saturating_duration_since(self.started).as_millis() as u64;
+        let mut eyes = Eyes {
+            faces: &mut g.faces,
+            glances: &mut g.glances,
+            net,
+            cameras: &mut self.cameras,
+            started: self.started,
+        };
         for card in self.cards.values_mut().filter(|c| c.masked) {
-            let aspect = card.region.aspect_on(frame.content_size).unwrap_or(1.0);
-            // Never larger than the picture is in the call.
-            let side = card.region.w * frame.content_size.width as f32;
-            let side = side
-                .max(card.region.h * frame.content_size.height as f32)
-                .min(FACE_SIDE);
-            let (w, h) = if aspect >= 1.0 {
-                (side, side / aspect)
-            } else {
-                (side * aspect, side)
-            };
-            let size = (w, h);
-            // A quick head gets a look at every frame; for the rest a glance decides.
-            let glance = if card.pace.quick(at) {
-                None
-            } else {
-                sample(&mut g.glances, &frame, card.region, GLANCE.0, GLANCE.1)
-            };
-            match glance.as_ref().map(|i| card.pace.glance(&i.bgra, at)) {
-                Some(Next::Wait) => continue,
-                Some(Next::Same) => {
-                    if card.pose.is_some() {
-                        let _ = card.handle.set_head(card.pose, at);
-                    }
-                    continue;
-                }
-                Some(Next::Look) | None => {}
+            if card.face.follow(&mut eyes, &frame, card.region) {
+                let _ = card.handle.set_head(card.face.pose, frame.at);
             }
-            // Without a picture the tracker lets go of the mask in time.
-            let img = sample(&mut g.faces, &frame, card.region, w as u32, h as u32);
-            let dark = [0; 4 * 64 * 64];
-            let view = match &img {
-                Some(i) => FrameRef {
-                    width: i.width,
-                    height: i.height,
-                    stride: i.width as usize * 4,
-                    bgra: &i.bgra,
-                },
-                None => FrameRef {
-                    width: 64,
-                    height: 64,
-                    stride: 256,
-                    bgra: &dark,
-                },
-            };
-            let faces = match &img {
-                Some(i) if card.head.lost() => {
-                    self.cameras
-                        .faces()
-                        .find(&i.bgra, i.width, i.height, i.width as usize * 4)
-                }
-                _ => Vec::new(),
-            };
-            let head = card.head.update(net, &view, &faces, now);
-            let head = head.filter(|h| h.presence > 0.5);
-            let dt = card
-                .looked
-                .map_or(1.0, |t| at.saturating_duration_since(t).as_secs_f32());
-            let pose = head.map(|h| {
-                let light = match &img {
-                    Some(i) if h.presence == 1.0 => card.light.update(i, h, dt),
-                    _ => card.light.last(),
-                };
-                head_pose(h, size, light)
-            });
-            card.looked = Some(at);
-            card.pose = pose;
-            let _ = card.handle.set_head(pose, at);
-            let small = match (glance, &img) {
-                (Some(g), _) => g.bgra,
-                (None, Some(i)) => shrink(&i.bgra, i.width, i.height),
-                _ => Vec::new(),
-            };
-            card.pace.looked(&small, at, pose.as_ref(), aspect);
         }
         // Never more than about half of one core, however slow the computer is.
         self.face_at = Some(Instant::now() + begun.elapsed());
@@ -1387,6 +1445,83 @@ impl Worker {
 }
 
 /// One finished picture, or `None` if the graphics card did not deliver it in time.
+impl Face {
+    /// Looks for the head in `frame` if that is worth it. True: tell the card where it is.
+    fn follow(&mut self, eyes: &mut Eyes, frame: &FrameSnapshot, region: RegionRect) -> bool {
+        let at = frame.at;
+        let now = at.saturating_duration_since(eyes.started).as_millis() as u64;
+        let aspect = region.aspect_on(frame.content_size).unwrap_or(1.0);
+        // Never larger than the picture is in the call.
+        let side = region.w * frame.content_size.width as f32;
+        let side = side
+            .max(region.h * frame.content_size.height as f32)
+            .min(FACE_SIDE);
+        let (w, h) = if aspect >= 1.0 {
+            (side, side / aspect)
+        } else {
+            (side * aspect, side)
+        };
+        let size = (w, h);
+        // A quick head gets a look at every frame; for the rest a glance decides.
+        let glance = if self.pace.quick(at) {
+            None
+        } else {
+            sample(eyes.glances, frame, region, GLANCE.0, GLANCE.1)
+        };
+        match glance.as_ref().map(|i| self.pace.glance(&i.bgra, at)) {
+            Some(Next::Wait) => return false,
+            Some(Next::Same) => return self.pose.is_some(),
+            Some(Next::Look) | None => {}
+        }
+        // Without a picture the tracker lets go of the mask in time.
+        let img = sample(eyes.faces, frame, region, w as u32, h as u32);
+        let dark = [0; 4 * 64 * 64];
+        let view = match &img {
+            Some(i) => FrameRef {
+                width: i.width,
+                height: i.height,
+                stride: i.width as usize * 4,
+                bgra: &i.bgra,
+            },
+            None => FrameRef {
+                width: 64,
+                height: 64,
+                stride: 256,
+                bgra: &dark,
+            },
+        };
+        let faces = match &img {
+            Some(i) if self.head.lost() => {
+                eyes.cameras
+                    .faces()
+                    .find(&i.bgra, i.width, i.height, i.width as usize * 4)
+            }
+            _ => Vec::new(),
+        };
+        let head = self.head.update(eyes.net, &view, &faces, now);
+        let head = head.filter(|h| h.presence > 0.5);
+        let dt = self
+            .looked
+            .map_or(1.0, |t| at.saturating_duration_since(t).as_secs_f32());
+        let pose = head.map(|h| {
+            let light = match &img {
+                Some(i) if h.presence == 1.0 => self.light.update(i, h, dt),
+                _ => self.light.last(),
+            };
+            head_pose(h, size, light)
+        });
+        self.looked = Some(at);
+        self.pose = pose;
+        let small = match (glance, &img) {
+            (Some(g), _) => g.bgra,
+            (None, Some(i)) => shrink(&i.bgra, i.width, i.height),
+            _ => Vec::new(),
+        };
+        self.pace.looked(&small, at, pose.as_ref(), aspect);
+        true
+    }
+}
+
 fn sample(
     from: &mut RegionSampler,
     frame: &FrameSnapshot,
@@ -1409,8 +1544,7 @@ fn dress(card: &mut Card, outfit: Option<&Outfit>) -> Result<(), OverlayError> {
     card.masked = outfit.mask.is_some();
     card.handle.set_frame(outfit.frame)?;
     if !card.masked {
-        card.head = HeadTracker::without_expression();
-        card.looked = None;
+        card.face = Face::default();
         card.handle.set_head(None, Instant::now())?;
     }
     card.handle.set_costume(outfit.mask)

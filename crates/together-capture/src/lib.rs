@@ -30,4 +30,4 @@ pub use region_sampler::{RegionSampler, SampleImage};
 pub use session::{
     BorderOutcome, CaptureConfig, CaptureEvent, CaptureSession, FrameCallback, FrameSnapshot,
 };
-pub use webcam::{webcams, Webcam, WebcamFault, WebcamInfo};
+pub use webcam::{webcams, FaultCallback, Webcam, WebcamFault, WebcamInfo};

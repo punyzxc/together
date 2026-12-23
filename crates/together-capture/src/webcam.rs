@@ -12,7 +12,9 @@ use std::time::{Duration, Instant};
 use together_core::ContentSize;
 use windows::core::{implement, Interface, Ref, GUID, HRESULT, PWSTR};
 use windows::Win32::Foundation::E_ACCESSDENIED;
-use windows::Win32::Graphics::Direct3D11::{ID3D11Texture2D, D3D11_BOX, D3D11_TEXTURE2D_DESC};
+use windows::Win32::Graphics::Direct3D11::{
+    ID3D11DeviceContext, ID3D11Texture2D, D3D11_BOX, D3D11_TEXTURE2D_DESC,
+};
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::{
     CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_MULTITHREADED,
@@ -309,6 +311,48 @@ impl Webcam {
         }
     }
 
+    /// A camera that is not there: `paint` gives its pictures (B G R A, `size`), about thirty
+    /// a second. For tests, which must not turn the real one on.
+    pub fn painted(
+        gpu: Arc<GpuDevice>,
+        size: (u32, u32),
+        mut paint: impl FnMut(u64) -> Vec<u8> + Send + 'static,
+    ) -> Webcam {
+        let shared = Arc::new(Shared {
+            gpu,
+            latest: Mutex::default(),
+            on_frame: Mutex::new(None),
+            min_nanos: AtomicU64::new(0),
+            stop: AtomicBool::new(false),
+        });
+        let (news, rx) = mpsc::channel();
+        let s = shared.clone();
+        let thread = std::thread::Builder::new()
+            .name("together-webcam".into())
+            .spawn(move || {
+                for n in 0.. {
+                    let _ = deliver(&s, ContentSize::new(size.0, size.1), |ctx, to| {
+                        let p = paint(n);
+                        assert_eq!(p.len(), (size.0 * size.1 * 4) as usize);
+                        // SAFETY: the picture has the size of the texture.
+                        unsafe {
+                            ctx.UpdateSubresource(to, 0, None, p.as_ptr().cast(), size.0 * 4, 0);
+                        }
+                    });
+                    match rx.recv_timeout(Duration::from_millis(33)) {
+                        Err(mpsc::RecvTimeoutError::Timeout) => {}
+                        _ => break,
+                    }
+                }
+            })
+            .ok();
+        Webcam {
+            shared,
+            news,
+            thread,
+        }
+    }
+
     pub fn latest(&self) -> Option<FrameSnapshot> {
         lock(&self.shared.latest).snapshot.clone()
     }
@@ -420,6 +464,37 @@ fn open(
 }
 
 fn publish(s: &Shared, sample: &IMFSample) -> windows::core::Result<()> {
+    // SAFETY: calls on live interfaces with valid out pointers; the picture is copied before
+    // the sample goes.
+    unsafe {
+        let buffer = sample.GetBufferByIndex(0)?;
+        let dxgi: IMFDXGIBuffer = buffer.cast()?;
+        let mut raw = std::ptr::null_mut();
+        dxgi.GetResource(&ID3D11Texture2D::IID, &mut raw)?;
+        let from = ID3D11Texture2D::from_raw(raw);
+        let part = dxgi.GetSubresourceIndex()?;
+        let mut d = D3D11_TEXTURE2D_DESC::default();
+        from.GetDesc(&mut d);
+        let all = D3D11_BOX {
+            left: 0,
+            top: 0,
+            front: 0,
+            right: d.Width,
+            bottom: d.Height,
+            back: 1,
+        };
+        deliver(s, ContentSize::new(d.Width, d.Height), |ctx, to| {
+            ctx.CopySubresourceRegion(to, 0, 0, 0, 0, &from, part, Some(&all));
+        })
+    }
+}
+
+/// Lets `copy` fill the texture everybody looks at, and tells them.
+fn deliver(
+    s: &Shared,
+    size: ContentSize,
+    copy: impl FnOnce(&ID3D11DeviceContext, &ID3D11Texture2D),
+) -> windows::core::Result<()> {
     let now = Instant::now();
     let min = Duration::from_nanos(s.min_nanos.load(Ordering::SeqCst));
     let snapshot = {
@@ -428,44 +503,23 @@ fn publish(s: &Shared, sample: &IMFSample) -> windows::core::Result<()> {
         if l.last.is_some_and(|t| now.duration_since(t) < min * 7 / 8) {
             return Ok(());
         }
-        // SAFETY: calls on live interfaces; the picture is copied before the sample goes.
-        unsafe {
-            let buffer = sample.GetBufferByIndex(0)?;
-            let dxgi: IMFDXGIBuffer = buffer.cast()?;
-            let mut raw = std::ptr::null_mut();
-            dxgi.GetResource(&ID3D11Texture2D::IID, &mut raw)?;
-            let from = ID3D11Texture2D::from_raw(raw);
-            let part = dxgi.GetSubresourceIndex()?;
-            let mut d = D3D11_TEXTURE2D_DESC::default();
-            from.GetDesc(&mut d);
-            let size = ContentSize::new(d.Width, d.Height);
-            if l.persist.as_ref().is_none_or(|p| p.size != size) {
-                l.persist = Some(create_persist(&s.gpu, size)?);
-            }
-            let Some(p) = &l.persist else { return Ok(()) };
-            let all = D3D11_BOX {
-                left: 0,
-                top: 0,
-                front: 0,
-                right: d.Width,
-                bottom: d.Height,
-                back: 1,
-            };
-            let ctx = s.gpu.context();
-            ctx.CopySubresourceRegion(&p.texture, 0, 0, 0, 0, &from, part, Some(&all));
-            let snapshot = FrameSnapshot {
-                texture: p.texture.clone(),
-                srv: p.srv.clone(),
-                texture_size: size,
-                content_size: size,
-                generation: l.count + 1,
-                at: now,
-            };
-            l.count += 1;
-            l.last = Some(now);
-            l.snapshot = Some(snapshot.clone());
-            snapshot
+        if l.persist.as_ref().is_none_or(|p| p.size != size) {
+            l.persist = Some(create_persist(&s.gpu, size)?);
         }
+        let Some(p) = &l.persist else { return Ok(()) };
+        copy(s.gpu.context(), &p.texture);
+        let snapshot = FrameSnapshot {
+            texture: p.texture.clone(),
+            srv: p.srv.clone(),
+            texture_size: size,
+            content_size: size,
+            generation: l.count + 1,
+            at: now,
+        };
+        l.count += 1;
+        l.last = Some(now);
+        l.snapshot = Some(snapshot.clone());
+        snapshot
     };
     let cb = lock(&s.on_frame).clone();
     if let Some(cb) = cb {

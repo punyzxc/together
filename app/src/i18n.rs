@@ -67,6 +67,7 @@ strings! {
     set_hide, "hide", "Убрать с экрана", "Take off the screen";
     set_settings, "settings", "Настройки", "Settings";
     set_back, "back", "Назад", "Back";
+    set_you, "you", "Вы", "You";
     set_person, "person", "Участник", "Participant";
     set_everyone, "everyone", "Всем", "Everyone";
     set_shape, "shape", "Форма", "Shape";
@@ -101,6 +102,20 @@ strings! {
     set_autostart, "autostart", "Запускать вместе с Windows", "Start with Windows";
     set_alive, "alive", "Не давать Discord заснуть", "Keep Discord awake";
     set_alive_hint, "alive-hint", "Together запускает его так, чтобы видео не останавливалось под фильмом или игрой.", "Together starts it so that its video goes on under a film or a game.";
+    set_own, "own", "Своя камера", "Own camera";
+    set_own_hint, "own-hint", "Маску увидят все в звонке, а ваша карточка не остановится.", "Everyone in the call sees your mask, and your card never stops.";
+    set_own_title, "own-title", "Своя камера", "Own camera";
+    set_own_text, "own-text", "Together сам возьмёт вашу камеру, нарисует маску и передаст видео в звонок. Discord тогда можно свернуть: ваша карточка не остановится.", "Together uses your camera itself, draws the mask and hands the video to the call. You can minimize Discord then: your card never stops.";
+    set_own_step, "own-step", "Один раз выберите в Discord камеру Together: Настройки, Голос и видео, Камера. Если её нет в списке, перезапустите Discord.", "Choose the camera Together in Discord once: Settings, Voice & Video, Camera. If it is not in the list, restart Discord.";
+    set_own_private, "own-private", "Камера работает, только пока её смотрит звонок. Видео не сохраняется. Пока в Discord выбрана камера Together, программа должна быть запущена.", "The camera only runs while the call watches it. Nothing is saved. While Discord uses the camera Together, this program has to run.";
+    set_own_which, "own-which", "Какую камеру взять", "Which camera to use";
+    set_own_on, "own-on", "Включить", "Turn on";
+    set_own_off, "own-off", "Выключить", "Turn off";
+    set_own_failed, "own-failed", "Камера «Together» не добавилась. Попробуйте ещё раз.", "The camera Together could not be added. Please try again.";
+    set_own_missing, "own-missing", "Камера не найдена. Подключите её.", "No camera found. Please connect it.";
+    set_own_denied, "own-denied", "Windows не даёт доступ к камере. Разрешите его: Параметры, Конфиденциальность, Камера.", "Windows blocks the camera. Allow it: Settings, Privacy, Camera.";
+    set_own_busy, "own-busy", "Вашу камеру заняла другая программа. Закройте её или выберите там камеру Together.", "Another program uses your camera. Close it or choose the camera Together there.";
+    set_own_gone, "own-gone", "Камера перестала отвечать. Пробую снова.", "The camera stopped answering. Trying again.";
     set_subtitles, "subtitles", "Не закрывать субтитры", "Keep subtitles clear";
     set_subtitles_hint, "subtitles-hint", "Карточки не заходят в низ экрана.", "Cards stay out of the bottom of the screen.";
     set_private, "private", "Скрыть на демонстрации экрана", "Hide from screen sharing";
@@ -131,7 +146,7 @@ strings! {
     set_mark_hint, "mark-hint", "Проведите мышью по каждой. Лишнюю нажмите, чтобы убрать.", "Drag over each one. Click a mark to remove it.";
     set_mark_empty, "mark-empty", "Снимка нет. Откройте окно звонка и попробуйте ещё раз.", "No picture. Open the call window and try again.";
     set_done, "done", "Готово", "Done";
-    set_about, "about", "Together смотрит только на окно звонка. Кадры не сохраняются и никуда не отправляются. Микрофон и камера не нужны.", "Together looks only at the call window. Frames are never saved or sent. It does not use your microphone or camera.";
+    set_about, "about", "Together смотрит только на окно звонка. Кадры не сохраняются и никуда не отправляются. Ваша камера включается, только если вы разрешили «Свою камеру». Микрофон не нужен.", "Together looks only at the call window. Frames are never saved or sent. Your camera is only used if you allowed your own camera. The microphone is never used.";
     set_licences, "licences", "Шрифт Onest (OFL 1.1), значки Lucide (ISC), поиск лиц YuNet (BSD-3-Clause, © 2015-2019 Shiqi Yu), точки лица MediaPipe (Apache 2.0).", "Onest font (OFL 1.1), Lucide icons (ISC), YuNet face detection (BSD-3-Clause, © 2015-2019 Shiqi Yu), MediaPipe face points (Apache 2.0).";
 }
 

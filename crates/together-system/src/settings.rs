@@ -127,6 +127,13 @@ pub struct Privacy {
     pub auto_show: bool,
     /// Keep cards out of screen recordings and screen sharing.
     pub hide_from_capture: bool,
+    /// Together may open the user's own camera. Only `true` after the user agreed; written
+    /// only then.
+    #[serde(default, skip_serializing_if = "is_off")]
+    pub own_camera: bool,
+    /// Which one; missing: the first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -332,6 +339,8 @@ impl Default for Settings {
                 send_telemetry: false,
                 auto_show: false,
                 hide_from_capture: true,
+                own_camera: false,
+                camera_id: None,
             },
             hotkeys: Hotkeys {
                 toggle_click_through: "Ctrl+Alt+C".into(),

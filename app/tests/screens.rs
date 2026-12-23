@@ -112,6 +112,19 @@ fn every_state_renders_in_both_languages_and_themes() {
             shot(&ui, &format!("{l}-{t}-wake"), 1.0);
             ui.set_page(1);
             shot(&ui, &format!("{l}-{t}-settings"), 1.0);
+            ui.set_page(5);
+            shot(&ui, &format!("{l}-{t}-own"), 1.0);
+            ui.set_cameras(ModelRc::new(VecModel::from(vec![
+                "HD Webcam".into(),
+                "A camera with quite a long name, number two".into(),
+            ])));
+            ui.set_own(true);
+            ui.set_own_note(i18n::text(lang, "own-busy").into());
+            shot(&ui, &format!("{l}-{t}-own-on"), 1.0);
+            ui.set_page(0);
+            ui.set_sleepy(false);
+            shot(&ui, &format!("{l}-{t}-live-own-busy"), 1.0);
+            ui.set_own_note("".into());
             ui.set_page(3);
             shot(&ui, &format!("{l}-{t}-windows-none"), 1.0);
             ui.set_windows(ModelRc::new(VecModel::from(vec![

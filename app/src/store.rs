@@ -4,6 +4,7 @@
 //! every slot has a card with a stand-in region (`slot-N`); regions drawn by hand are `mark-N`.
 
 use crate::people::MAX_PEOPLE;
+use crate::pilot::ME;
 use crate::spots::{Area, SIZE};
 use together_core::RegionRect;
 use together_overlay::CardBounds;
@@ -23,7 +24,7 @@ pub fn is_new(s: &Settings) -> bool {
     !s.sources.iter().any(|x| x.id == CALL)
 }
 
-/// Makes sure there is one card per possible person. Unknown leftovers are dropped.
+/// Makes sure there is one card per possible person, and one for the user's own camera. Unknown leftovers are dropped.
 pub fn complete(s: &mut Settings) {
     if !s.sources.iter().any(|x| x.id == CALL) {
         s.sources = vec![Source {
@@ -38,7 +39,7 @@ pub fn complete(s: &mut Settings) {
         s.cards.clear();
         s.layouts.clear();
     }
-    for n in 1..=MAX_PEOPLE {
+    for n in 1..=ME + 1 {
         let region = format!("slot-{n}");
         if !s.regions.iter().any(|r| r.id == region) {
             s.regions.push(Region {
@@ -91,7 +92,7 @@ pub fn complete(s: &mut Settings) {
     }
     s.cards.retain(|c| c.id.starts_with("card-"));
     s.cards.sort_by(|a, b| a.id.cmp(&b.id));
-    s.cards.truncate(MAX_PEOPLE);
+    s.cards.truncate(ME + 1);
 }
 
 /// The settings without cards, for a user who has not shown the cameras yet.
@@ -197,7 +198,7 @@ mod tests {
         let mut s = Settings::default();
         assert!(is_new(&s));
         complete(&mut s);
-        assert_eq!(s.cards.len(), MAX_PEOPLE);
+        assert_eq!(s.cards.len(), ME + 1);
         assert_eq!(size(&s, SCREEN), None);
         let at = CardBounds {
             x: -1200,
@@ -205,7 +206,7 @@ mod tests {
             width: 370,
             height: 208,
         };
-        let places = vec![None, Some(at), None, None, None, None];
+        let places = vec![None, Some(at), None, None, None, None, None];
         put_spots(&mut s, &places);
         s.cards[1].decor.mask = Some("cat".into());
         let drawn = [
@@ -234,7 +235,7 @@ mod tests {
         }
         s.cards.truncate(2);
         complete(&mut s);
-        assert_eq!(s.cards.len(), MAX_PEOPLE);
+        assert_eq!(s.cards.len(), ME + 1);
         assert!(s.validate().is_ok());
         assert!(is_new(&without_cards(&s)) && without_cards(&s).validate().is_ok());
     }

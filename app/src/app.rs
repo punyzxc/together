@@ -4,9 +4,10 @@
 //! cards: commands go to the pilot's thread and its updates come back through the event loop.
 
 use crate::awake;
+use crate::camera;
 use crate::decor::{self, Wardrobe, FRAMES, MASKS};
 use crate::i18n::{self, Lang};
-use crate::pilot::{Cmd, Outfit, Pilot, Prefs, State, Update};
+use crate::pilot::{Cmd, Outfit, OwnCamera, Pilot, Prefs, State, Update, ME};
 use crate::spots::{self, Area, Arrange};
 use crate::store;
 use crate::{MainWindow, Mark, Pick, Status, Theme, Worn};
@@ -14,6 +15,7 @@ use slint::{ComponentHandle, Image, ModelRc, SharedString, Timer, TimerMode, Vec
 use std::cell::RefCell;
 use std::time::Duration;
 use together_capture::discovery::{SourceCandidate, SourceKind};
+use together_capture::{webcams, WebcamFault, WebcamInfo};
 use together_core::{Border, RegionRect, Shape};
 use together_overlay::{CardBounds, CardLook};
 use together_system::autostart::{Autostart, RegistryAutostart};
@@ -58,6 +60,7 @@ struct App {
     has_hotkey: bool,
     lang: Lang,
     windows: Vec<SourceCandidate>,
+    cameras: Vec<WebcamInfo>,
     marks: Vec<RegionRect>,
     /// "Not now" was the answer to restarting Discord.
     later: bool,
@@ -215,6 +218,9 @@ impl App {
             subtitles: s.ui.subtitle_space,
             hide_from_capture: s.privacy.hide_from_capture,
             keep_call_alive: s.ui.keep_call_alive,
+            own: s.privacy.own_camera.then(|| OwnCamera {
+                id: s.privacy.camera_id.clone(),
+            }),
             click_through: self.clicks,
         }
     }
@@ -268,10 +274,17 @@ impl App {
     fn show_people(&self, ui: &MainWindow) {
         let n = self.cards.len();
         let mut names = vec![i18n::text(self.lang, "everyone").into()];
-        names.extend((1..=n).map(|i| match n {
-            0..=2 => slint::format!("{} {i}", i18n::text(self.lang, "person")),
-            _ => slint::format!("{i}"),
-        }));
+        // The user's own card is the last one.
+        names.extend(
+            self.cards
+                .iter()
+                .enumerate()
+                .map(|(i, slot)| match (slot, n) {
+                    (&ME, _) => i18n::text(self.lang, "you").into(),
+                    (_, 0..=2) => slint::format!("{} {}", i18n::text(self.lang, "person"), i + 1),
+                    _ => slint::format!("{}", i + 1),
+                }),
+        );
         ui.set_people(ModelRc::new(VecModel::from(names)));
         ui.set_cards(n as i32);
     }
@@ -291,6 +304,7 @@ impl App {
         ui.set_subtitles(s.ui.subtitle_space);
         ui.set_private_cards(s.privacy.hide_from_capture);
         ui.set_alive(s.ui.keep_call_alive);
+        ui.set_own(s.privacy.own_camera);
         ui.set_smooth(match s.performance_mode {
             PerformanceMode::Eco => 0,
             PerformanceMode::Balanced => 1,
@@ -357,6 +371,37 @@ impl App {
         ui.set_clicks(self.clicks);
     }
 
+    // ------------------------------------------------------------ own camera
+
+    fn own_note(&self, ui: &MainWindow, key: Option<&str>) {
+        ui.set_own_note(key.map_or("", |k| i18n::text(self.lang, k)).into());
+    }
+
+    fn open_own(&mut self, ui: &MainWindow) {
+        self.cameras = webcams();
+        let names: Vec<SharedString> = self.cameras.iter().map(|c| (&c.name).into()).collect();
+        let id = self.settings.privacy.camera_id.as_deref();
+        let which = self.cameras.iter().position(|c| Some(c.id.as_str()) == id);
+        ui.set_cameras(ModelRc::new(VecModel::from(names)));
+        ui.set_camera(which.unwrap_or(0) as i32);
+        ui.set_page(5);
+    }
+
+    fn switch_own(&mut self, ui: &MainWindow, on: bool) {
+        let done = if on {
+            camera::set_up()
+        } else {
+            camera::take_away()
+        };
+        if on && done.is_err() {
+            return self.own_note(ui, Some("own-failed"));
+        }
+        self.settings.privacy.own_camera = on;
+        self.own_note(ui, None);
+        self.changed(ui);
+        self.show_choices(ui);
+    }
+
     // ------------------------------------------------------------ events
 
     fn on_update(&mut self, ui: &MainWindow, u: Update) {
@@ -394,6 +439,15 @@ impl App {
                 self.save_soon();
             }
             Update::Sleepy(s) => ui.set_sleepy(s && !self.later),
+            Update::Own(fault) => {
+                let key = fault.map(|f| match f {
+                    WebcamFault::Missing => "own-missing",
+                    WebcamFault::Denied => "own-denied",
+                    WebcamFault::Busy => "own-busy",
+                    WebcamFault::Gone | WebcamFault::Failed => "own-gone",
+                });
+                self.own_note(ui, key);
+            }
             Update::Activated => self.open(ui),
             Update::Still(still) => {
                 let picture = still.map(|i| {
@@ -657,6 +711,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
             hide_from_capture: true,
             keep_call_alive: false,
             click_through: false,
+            own: None,
         },
         Box::new(move |u| {
             let _ = wake.upgrade_in_event_loop(move |_| {
@@ -685,6 +740,10 @@ pub fn run() -> Result<(), slint::PlatformError> {
     )
     .ok();
 
+    if settings.privacy.own_camera {
+        // This version may bring a newer camera. Nobody waits for the disk.
+        std::thread::spawn(|| drop(camera::set_up()));
+    }
     let mut app = App {
         ui: ui.as_weak(),
         pilot,
@@ -701,6 +760,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         clicks: false,
         has_hotkey: false,
         lang: Lang::Ru,
+        cameras: Vec::new(),
         windows: Vec::new(),
         marks,
         later: false,
@@ -876,6 +936,22 @@ fn connect(ui: &MainWindow) {
             a.settings.ui.keep_call_alive = v;
             a.changed(ui);
             a.show_choices(ui);
+        });
+    });
+    ui.on_open_own(|| {
+        with(|a, ui| a.open_own(ui));
+    });
+    ui.on_own_switched(|on| {
+        with(|a, ui| a.switch_own(ui, on));
+    });
+    ui.on_pick_camera(|i| {
+        with(|a, ui| {
+            let Some(c) = a.cameras.get(i as usize) else {
+                return;
+            };
+            a.settings.privacy.camera_id = Some(c.id.clone());
+            ui.set_camera(i);
+            a.changed(ui);
         });
     });
     ui.on_set_private(|v| {

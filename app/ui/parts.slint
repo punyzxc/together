@@ -75,6 +75,23 @@ export component PlainButton inherits Pressable {
     }
 }
 
+// One of several long choices, one under another.
+export component PickRow inherits Pressable {
+    in property <string> text;
+    height: 40px;
+    ring-radius: 10px;
+    label: text;
+    border-radius: 10px;
+    background: self.hovered ? Theme.tile-hover : Theme.tile;
+    border-width: root.checked ? 2px : 0px;
+    border-color: Theme.chosen;
+    animate background { duration: Motion.fast; }
+    HorizontalLayout {
+        padding-left: 14px; padding-right: 14px;
+        Words { text: root.text; vertical-alignment: center; wrap: no-wrap; overflow: elide; }
+    }
+}
+
 export component IconButton inherits Pressable {
     in property <image> icon;
     in property <bool> on-picture;

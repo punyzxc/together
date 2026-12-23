@@ -39,6 +39,7 @@ fn the_cards_survive_failures_inside() {
         screens: Box::new(move || vec![everywhere]),
         sleeps: Box::new(|_| false),
         wake: Box::new(|_, _| false),
+        camera: Box::new(|_, _, _| panic!("the real camera must stay off")),
         masks: Box::new(move || {
             built.fetch_add(1, Ordering::SeqCst);
             panic!("a face engine that is broken on purpose")
@@ -66,6 +67,7 @@ fn the_cards_survive_failures_inside() {
         hide_from_capture: true,
         keep_call_alive: false,
         click_through: false,
+        own: None,
     };
     let pilot = Pilot::with(prefs.clone(), sink(&seen), world, false).expect("pilot");
     let one = RegionRect::new(0.1, 0.1, 0.3, 0.3).expect("a region");

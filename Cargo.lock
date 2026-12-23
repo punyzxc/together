@@ -4344,6 +4344,7 @@ dependencies = [
  "png 0.18.1",
  "slint",
  "slint-build",
+ "together-camera",
  "together-capture",
  "together-core",
  "together-detect",
