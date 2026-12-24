@@ -24,3 +24,7 @@ features = [
   "Win32_System_Ole",
   "Win32_System_Variant",
 ]
+
+[dev-dependencies]
+# Only for the question what the router of this network allows.
+iroh = { version = "1.7", default-features = false, features = ["unstable-net-report"] }

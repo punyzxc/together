@@ -1,6 +1,6 @@
 # Состояние проекта
 
-Обновлено: 2026-12-23. Правила: [AGENTS.md](../AGENTS.md). Ограничения: [KNOWN_ISSUES.md](../KNOWN_ISSUES.md).
+Обновлено: 2026-12-24. Правила: [AGENTS.md](../AGENTS.md). Ограничения: [KNOWN_ISSUES.md](../KNOWN_ISSUES.md).
 
 ## Цель сейчас
 Владелец проверяет `Together.exe` в настоящем звонке Discord. До этого альфа не считается рабочей.
@@ -27,7 +27,8 @@
 | [#193](https://github.com/punyzxc/together/pull/193) | #192 | маска не отстаёт от головы |
 | [#198](https://github.com/punyzxc/together/pull/198) | #194 | камера «Together», план прямых камер |
 | [#199](https://github.com/punyzxc/together/pull/199) | #195 | своя камера с маской, на карточке и в звонке |
-| ветка задачи [#196](https://github.com/punyzxc/together/issues/196) | #196 | камеры друг другу напрямую |
+| [#200](https://github.com/punyzxc/together/pull/200) | #196 | камеры друг другу напрямую |
+| ветка задачи [#201](https://github.com/punyzxc/together/issues/201) | #201 | видео подстраивается под скорость интернета |
 
 ## Решения
 - 2026-12-23. Сначала работа без помощи человека, потом вид. Окно простое и маленькое.

@@ -322,8 +322,8 @@ impl Encoder {
         set(&CODECAPI_AVEncCommonRateControlMode, VARIANT::from(mode));
         set(&CODECAPI_AVEncCommonMeanBitRate, VARIANT::from(bits));
         set(&CODECAPI_AVEncMPVDefaultBPictureCount, VARIANT::from(0u32));
-        // Whole pictures are large; they come when they are asked for, else every ten seconds.
-        set(&CODECAPI_AVEncMPVGOPSize, VARIANT::from(fps * 10));
+        // Whole pictures are large; they come when they are asked for, else once a minute.
+        set(&CODECAPI_AVEncMPVGOPSize, VARIANT::from(fps * 60));
         let out = video(&MFVideoFormat_H264, size, fps)?;
         let input = video(&MFVideoFormat_NV12, size, fps)?;
         // SAFETY: valid media types; output first, as encoders demand.
@@ -340,6 +340,13 @@ impl Encoder {
     /// Does the graphics card do the work?
     pub fn hardware(&self) -> bool {
         self.hardware
+    }
+
+    /// Another number of bits a second from the next picture on. False: this coder cannot.
+    pub fn set_bits(&mut self, bits: u32) -> bool {
+        let Some(a) = &self.api else { return false };
+        // SAFETY: a valid value.
+        unsafe { a.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &VARIANT::from(bits)) }.is_ok()
     }
 
     /// Compresses a picture. `whole`: it must be readable without the ones before it.
@@ -567,6 +574,27 @@ mod tests {
         );
         assert!(worst > 30.0, "{worst} dB");
         assert!(size * 8 / 3 < 4_000_000);
+    }
+
+    #[test]
+    fn the_bits_follow_without_a_whole_picture() {
+        let mut e = Encoder::new((W as u32, H as u32), 30, 2_500_000).expect("an encoder");
+        let mut d = Decoder::new().expect("a decoder");
+        let ready: Vec<_> = (0..30).map(picture).collect();
+        let mut sizes = vec![];
+        for (part, bits) in [2_500_000, 500_000, 2_500_000].into_iter().enumerate() {
+            assert!(e.set_bits(bits));
+            let mut size = 0;
+            for n in 0..60 {
+                let p = &e.encode(&ready[n % 30], part + n == 0).expect("a packet")[0];
+                assert!(!p.whole || part + n == 0, "whole at {part} {n}");
+                assert_eq!(d.decode(&p.data).expect("a picture").len(), 1);
+                size += if n >= 30 { p.data.len() * 8 / 1000 } else { 0 };
+            }
+            sizes.push(size);
+        }
+        eprintln!("kbit/s {sizes:?}, graphics card {}", e.hardware());
+        assert!(sizes[1] < 800 && sizes[2] > sizes[1] * 2, "{sizes:?}");
     }
 
     #[test]

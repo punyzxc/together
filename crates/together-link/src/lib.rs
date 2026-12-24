@@ -3,6 +3,8 @@
 pub mod codec;
 mod link;
 mod order;
+mod speed;
 
 pub use iroh::address_lookup::memory::MemoryLookup;
+pub use iroh::RelayUrl;
 pub use link::{Frame, Friend, Hear, Key, Link, News, Outbox, Reach};

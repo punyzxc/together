@@ -15,6 +15,9 @@ use together_capture::Webcam;
 use together_core::{Border, Shape};
 use together_link::{Friend, Key, MemoryLookup, News, Reach};
 use together_overlay::CardLook;
+use windows::Win32::Foundation::FILETIME;
+use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};
+use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
 
 struct Side {
     pilot: Pilot,
@@ -97,6 +100,56 @@ impl Side {
             }
         }
     }
+}
+
+/// Processor time of this program in milliseconds, and its private memory in MB.
+fn used() -> (f64, f64) {
+    let mut t = [FILETIME::default(); 4];
+    let [a, b, k, u] = &mut t;
+    // SAFETY: valid out pointers, pseudo handle of this process.
+    unsafe { GetProcessTimes(GetCurrentProcess(), a, b, k, u) }.expect("times");
+    let ms = |f: &FILETIME| {
+        ((u64::from(f.dwHighDateTime) << 32) + u64::from(f.dwLowDateTime)) as f64 / 10_000.0
+    };
+    let mut m = PROCESS_MEMORY_COUNTERS_EX::default();
+    let size = std::mem::size_of_val(&m) as u32;
+    // SAFETY: a structure of the declared size.
+    unsafe { GetProcessMemoryInfo(GetCurrentProcess(), (&raw mut m).cast(), size) }.expect("mem");
+    (ms(k) + ms(u), m.PrivateUsage as f64 / 1_048_576.0)
+}
+
+/// Two whole programs with both cameras and masks; one of them costs half of it.
+/// `cargo test --release -p together --test friend_offscreen -- --ignored --nocapture`
+#[test]
+#[ignore = "takes a minute; run alone and in release"]
+fn what_two_cameras_cost() {
+    let memory = format!("Local\\Together-Cost-{}", std::process::id());
+    std::env::set_var("TOGETHER_CAMERA_MEMORY", &memory);
+    let net = MemoryLookup::new();
+    let (ka, kb) = (Key::new(), Key::new());
+    let a = side(ka.clone(), Some(kb.friend()), &net, 0);
+    let b = side(kb.clone(), Some(ka.friend()), &net, 1);
+    a.pilot.send(Cmd::Me);
+    b.pilot.send(Cmd::Me);
+    let both = |s: &Seen| s.slots == [ME, FRIEND];
+    wait("a sees both", &a.seen, 10, both);
+    wait("b sees both", &b.seen, 10, both);
+    std::thread::sleep(Duration::from_secs(8));
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get()) as f64;
+    let mut first = 0.0;
+    for n in 0..4 {
+        let (before, t) = (used().0, Instant::now());
+        std::thread::sleep(Duration::from_secs(10));
+        let (after, mem) = used();
+        let cpu = (after - before) / t.elapsed().as_secs_f64() / 10.0 / cores;
+        eprintln!(
+            "one program: cpu {:.2} % of the computer; memory of both {mem:.0} MB",
+            cpu / 2.0
+        );
+        first = if n == 0 { mem } else { first };
+        assert!(mem < first + 40.0, "memory grew from {first} to {mem} MB");
+    }
+    assert!(both(&a.seen.lock().unwrap()) && both(&b.seen.lock().unwrap()));
 }
 
 #[test]

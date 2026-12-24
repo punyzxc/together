@@ -11,9 +11,15 @@ use together_overlay::{Feed, FeedInput, Planes, Screen};
 /// The slot of the card of the friend.
 pub const FRIEND: usize = ME + 1;
 const SIZE: (u32, u32) = (1280, 720);
+/// On a line that carries less than [`TIGHT`] a small picture is clearer than a large one.
+const SMALL: (u32, u32) = (640, 360);
+const TIGHT: u32 = 550_000;
+const WIDE: u32 = 900_000;
+/// The line has to be like this for some seconds before the size changes.
+const SURE: u32 = 4;
 const FPS: u32 = 30;
-/// Good for 720 lines, and less than half of what a slow line sends.
-const BITS: u32 = 2_500_000;
+/// Before a coder that failed is tried again.
+const REST: Duration = Duration::from_secs(5);
 /// Without a picture for this long the card goes.
 const GONE: Duration = Duration::from_secs(4);
 
@@ -42,6 +48,9 @@ pub(super) struct Buddy {
     up: bool,
     /// The way of the own picture, while the friend is there and the camera runs.
     out: Option<Feed>,
+    small: bool,
+    /// How many seconds in a row the other size would have been better.
+    other: u32,
     pub extra: Extra,
     whole: Arc<AtomicBool>,
     dress: Arc<Mutex<Dress>>,
@@ -57,6 +66,7 @@ pub(super) struct Buddy {
 /// Makes frames of what comes in; ends when its sender is gone.
 struct Tv {
     slot: FrameSlot,
+    thread: std::thread::JoinHandle<()>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -153,7 +163,7 @@ impl Worker {
                 }
                 self.prefs.link = self.buddy.prefs.clone();
             }
-            News::Invite(_) | News::NotMet | News::Frame(_) => {}
+            News::Way { .. } | News::Invite(_) | News::NotMet | News::Frame(_) => {}
         }
         (self.sink)(Update::Link(n));
     }
@@ -189,12 +199,21 @@ impl Worker {
             return;
         }
         let sending = self.buddy.up && self.own.runs();
+        if sending && self.friend_size() {
+            // Built anew below, with a whole picture first.
+            *lock(&self.buddy.extra) = None;
+            self.buddy.out = None;
+        }
         if sending && self.buddy.out.is_none() {
             self.friend_send();
         } else if !sending && self.buddy.out.is_some() {
             *lock(&self.buddy.extra) = None;
             self.buddy.out = None;
             self.friend_do(|l| l.outbox().dark());
+        }
+        let ended = |t: &Tv| t.thread.is_finished();
+        if self.buddy.tv.as_ref().is_some_and(ended) {
+            self.buddy.tv = None; // its coder did not start: once more
         }
         let watching = self.buddy.up && self.on;
         if watching && self.buddy.tv.is_none() {
@@ -209,27 +228,57 @@ impl Worker {
         }
     }
 
+    /// Once a second: does the line ask for the other size of the picture?
+    fn friend_size(&mut self) -> bool {
+        let link = self.buddy.link.as_ref();
+        let Some(bits) = link.and_then(|l| l.outbox().bits()) else {
+            return false;
+        };
+        let b = &mut self.buddy;
+        let better = if b.small { bits > WIDE } else { bits < TIGHT };
+        b.other = if better { b.other + 1 } else { 0 };
+        if b.other < SURE {
+            return false;
+        }
+        (b.small, b.other) = (!b.small, 0);
+        true
+    }
+
     fn friend_send(&mut self) {
         let Some(outbox) = self.buddy.link.as_ref().map(Link::outbox) else {
             return;
         };
         let (whole, dress) = (self.buddy.whole.clone(), self.buddy.dress.clone());
+        let size = if self.buddy.small { SMALL } else { SIZE };
         whole.store(true, Ordering::SeqCst);
         let Some(g) = self.gpu() else { return };
-        let mut encoder: Option<Encoder> = None;
+        let mut encoder: Option<(Encoder, u32)> = None;
+        let mut failed: Option<Instant> = None;
         let sink = Box::new(move |p: &[u8], head: Option<HeadPose>| {
+            let Some(bits) = outbox.room() else { return };
             if encoder.is_none() {
-                encoder = Encoder::new(SIZE, FPS, BITS).ok();
+                if failed.is_some_and(|t| t.elapsed() < REST) {
+                    return;
+                }
+                encoder = Encoder::new(size, FPS, bits).ok().map(|e| (e, bits));
+                failed = encoder.is_none().then(Instant::now);
                 whole.store(true, Ordering::SeqCst);
             }
-            let Some(e) = &mut encoder else { return };
+            let Some((e, has)) = &mut encoder else { return };
+            if has.abs_diff(bits) > *has / 20 && e.set_bits(bits) {
+                *has = bits;
+            } else if bits < *has / 3 * 2 || bits / 2 > *has {
+                // A coder that cannot change: another one, with a whole picture.
+                encoder = None;
+                return;
+            }
             match e.encode(p, whole.swap(false, Ordering::SeqCst)) {
                 Ok(packets) => send(&outbox, packets, *lock(&dress), head),
                 Err(_) => encoder = None, // a new one with the next picture
             }
         });
         let device = g.device.device().clone();
-        if let Ok(feed) = Feed::new(device, SIZE, Planes::Nv12, sink) {
+        if let Ok(feed) = Feed::new(device, size, Planes::Nv12, sink) {
             // A costume that is not drawn, so that the feed follows the head.
             *lock(&self.buddy.extra) = Some(feed.input());
             self.buddy.out = Some(feed);
@@ -241,12 +290,15 @@ impl Worker {
         let (device, slot) = (g.device.device().clone(), g.host.frame_slot());
         let (tx, rx) = std::sync::mpsc::channel();
         let (to, tell) = (slot.clone(), self.tx.clone());
+        let Some(outbox) = self.buddy.link.as_ref().map(Link::outbox) else {
+            return;
+        };
         let spawned = std::thread::Builder::new()
             .name("together-friend".into())
-            .spawn(move || show(&device, &rx, &to, &tell));
-        if spawned.is_ok() {
+            .spawn(move || show(&device, &rx, &to, &tell, &outbox));
+        if let Ok(thread) = spawned {
             *lock(&self.buddy.target) = Some(tx);
-            self.buddy.tv = Some(Tv { slot });
+            self.buddy.tv = Some(Tv { slot, thread });
             self.friend_do(|l| l.outbox().ask_whole());
         }
     }
@@ -307,16 +359,31 @@ fn show(
     rx: &Receiver<Frame>,
     slot: &FrameSlot,
     tell: &Sender<Cmd>,
+    outbox: &Outbox,
 ) {
     let (Ok(mut decoder), Ok(mut screen)) = (Decoder::new(), Screen::new(device)) else {
         return;
     };
-    let mut last = None;
-    while let Ok(f) = rx.recv() {
-        // A damaged picture is left out; the next whole one repairs everything.
+    let (mut last, mut left_out) = (None, 0);
+    let mut next: Option<Frame> = None;
+    while let Some(f) = next.take().or_else(|| rx.recv().ok()) {
         let Ok(pictures) = decoder.decode(&f.data) else {
+            // Begins again with a whole one.
+            let Ok(d) = Decoder::new() else { return };
+            decoder = d;
+            let Some(f) = whole_one(rx, outbox) else {
+                return;
+            };
+            next = Some(f);
             continue;
         };
+        // More are waiting, after a pause of this computer: catch up without showing each.
+        next = rx.try_recv().ok();
+        if next.is_some() && left_out < 5 {
+            left_out += 1;
+            continue;
+        }
+        left_out = 0;
         let Some(p) = pictures.last() else { continue };
         let at = Instant::now();
         let Ok(frame) = screen.show((p.width, p.height), &p.nv12, at) else {
@@ -333,6 +400,22 @@ fn show(
             last = Some((dress, Instant::now()));
         }
         slot.set(frame);
+    }
+}
+
+/// Leaves everything out until a whole picture comes, and asks for it once a second.
+fn whole_one(rx: &Receiver<Frame>, outbox: &Outbox) -> Option<Frame> {
+    let mut ask = Instant::now();
+    loop {
+        if ask <= Instant::now() {
+            outbox.ask_whole();
+            ask += Duration::from_secs(1);
+        }
+        match rx.recv_timeout(ask.saturating_duration_since(Instant::now())) {
+            Ok(f) if f.whole => return Some(f),
+            Ok(_) | Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return None,
+        }
     }
 }
 

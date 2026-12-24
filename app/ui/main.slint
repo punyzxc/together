@@ -127,6 +127,7 @@ export component MainWindow inherits Window {
     in property <int> choices;               // cards whose looks are chosen here
     in property <bool> friend-known;
     in property <bool> friend-up;
+    in property <bool> friend-direct: true;
     in property <string> friend-note;
     in property <bool> me-here;              // the own card is on the screen
     in property <bool> only-me;              // the own card is the only one: no call is needed
@@ -407,7 +408,7 @@ export component MainWindow inherits Window {
             }
             Words { text: root.friend-known ? Tr.friend-known-text : Tr.friend-text; }
             if !root.friend-known: Words { text: Tr.friend-steps; color: Theme.text-soft; }
-            Words { text: Tr.friend-private; font-size: Theme.t-small; color: Theme.text-soft; }
+            Words { text: root.friend-up && !root.friend-direct ? Tr.friend-by-server : Tr.friend-private; font-size: Theme.t-small; color: Theme.text-soft; }
             Rectangle { vertical-stretch: 1; }
             if root.friend-note != "": Rectangle {
                 background: Theme.warning; border-radius: Theme.r-tile;

@@ -4,10 +4,11 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-/// How long to wait for a picture that others have overtaken.
+/// How long to wait at least for a picture that others have overtaken, and at most.
 const LATE: Duration = Duration::from_millis(120);
+const TOO_LATE: Duration = Duration::from_millis(450);
 /// More than this many waiting pictures are not waited for either.
-const MANY: usize = 12;
+const MANY: usize = 16;
 
 /// A picture with its number.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +31,7 @@ pub struct Order<T> {
     /// The number that comes next; `None`: a whole picture is needed first.
     next: Option<u32>,
     waiting: BTreeMap<u32, (Item<T>, Instant)>,
+    patience: Duration,
 }
 
 impl<T> Default for Order<T> {
@@ -37,11 +39,18 @@ impl<T> Default for Order<T> {
         Order {
             next: None,
             waiting: BTreeMap::new(),
+            patience: LATE,
         }
     }
 }
 
 impl<T> Order<T> {
+    /// A lost piece is noticed and sent again within one and a half times there and back. Asking
+    /// for a whole picture takes as long, so it is worth waiting for the lost one.
+    pub fn way(&mut self, there_and_back: Duration) {
+        self.patience = (there_and_back * 3 / 2 + LATE / 2).clamp(LATE, TOO_LATE);
+    }
+
     /// A picture came in at `now`.
     pub fn add(&mut self, item: Item<T>, now: Instant) -> Vec<Out<T>> {
         // Older than what was shown: too late.
@@ -53,7 +62,7 @@ impl<T> Order<T> {
 
     /// When to call [`Order::ready`] again although nothing came.
     pub fn due(&self) -> Option<Instant> {
-        self.waiting.values().map(|w| w.1 + LATE).min()
+        self.waiting.values().map(|w| w.1 + self.patience).min()
     }
 
     pub fn ready(&mut self, now: Instant) -> Vec<Out<T>> {
@@ -137,6 +146,13 @@ mod tests {
         let due = o.due().unwrap();
         assert!(due - t <= Duration::from_millis(150));
         assert_eq!(numbers(o.ready(due)), [-1]);
+        o.way(Duration::from_millis(200));
+        o.add(p(1), t);
+        assert_eq!(o.due(), Some(t + Duration::from_millis(360)), "a long way");
+        o.way(Duration::from_secs(9));
+        assert_eq!(o.due(), Some(t + TOO_LATE));
+        o.way(Duration::from_millis(3));
+        assert_eq!(numbers(o.ready(o.due().unwrap())), [-1]);
         // Unreadable ones are left out until a whole one comes.
         assert_eq!(numbers(o.add(p(5), due)), []);
         assert_eq!(numbers(o.add(p(10), due)), [10]);

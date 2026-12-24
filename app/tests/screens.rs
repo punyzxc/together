@@ -121,6 +121,9 @@ fn every_state_renders_in_both_languages_and_themes() {
             ui.set_friend_known(true);
             ui.set_friend_up(true);
             shot(&ui, &format!("{l}-{t}-friend-up"), 1.0);
+            ui.set_friend_direct(false);
+            shot(&ui, &format!("{l}-{t}-friend-server"), 1.0);
+            ui.set_friend_direct(true);
             ui.set_page(0);
             ui.set_sleepy(false);
             ui.set_only_me(true);

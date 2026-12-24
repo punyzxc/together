@@ -533,7 +533,11 @@ impl App {
                 self.changed(ui);
             }
             News::NotMet => self.friend_note(ui, "friend-not-met"),
-            News::Up { .. } => ui.set_friend_up(true),
+            News::Up { .. } => {
+                ui.set_friend_up(true);
+                ui.set_friend_direct(true);
+            }
+            News::Way { direct } => ui.set_friend_direct(direct),
             News::Down => ui.set_friend_up(false),
             News::Dark | News::Whole | News::Frame(_) => {}
         }

@@ -2,11 +2,12 @@
 //! recognise each other by their keys from then on. Nobody else gets an answer.
 
 use crate::order::{Item, Order, Out};
+use crate::speed::Speed;
 use iroh::address_lookup::memory::MemoryLookup;
 use iroh::endpoint::{presets, Connection, QuicTransportConfig, RecvStream, SendStream};
-use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey};
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
-use std::sync::Arc;
+use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
@@ -15,10 +16,14 @@ const VERSION: u8 = 1;
 /// Largest picture that is accepted, so that nobody fills the memory.
 const LARGEST: usize = 2 << 20;
 const META: usize = 1 << 12;
-/// Pictures on their way at the same time. More: the line is too slow, leave some out.
-const ON_THE_WAY: usize = 8;
+/// Pictures on their way at the same time, whatever the line is like.
+const ON_THE_WAY: usize = 40;
+/// When the network is not ready.
+const NO_NETWORK: Duration = Duration::from_secs(5);
 /// A friend who says nothing for this long is gone.
 const SILENT: Duration = Duration::from_secs(8);
+/// So long two computers may look for the direct way before the user hears about it.
+const SEARCH: Duration = Duration::from_secs(12);
 /// Pauses between attempts to reach the friend.
 const AGAIN: [u64; 5] = [1, 2, 4, 8, 15];
 
@@ -128,6 +133,10 @@ pub enum News {
     Up {
         direct: bool,
     },
+    /// The pictures go directly now, or have to take the way through a server for longer.
+    Way {
+        direct: bool,
+    },
     Down,
     Frame(Frame),
     /// The friend turned the camera off.
@@ -154,10 +163,20 @@ pub enum Reach {
     Internet,
     /// Only within this program: for tests.
     Here(MemoryLookup),
+    /// Over the internet, but never directly, and through this HTTP proxy: for tests.
+    Behind(RelayUrl),
+}
+
+/// The speed of the open line, `None` without one.
+type Shared = Arc<Mutex<Option<Speed>>>;
+
+fn lock(s: &Shared) -> MutexGuard<'_, Option<Speed>> {
+    s.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 pub struct Link {
     tx: UnboundedSender<Do>,
+    speed: Shared,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -166,6 +185,8 @@ impl Link {
     /// the thread of the link and must not wait.
     pub fn start(key: Key, friend: Option<Friend>, reach: Reach, hear: Hear) -> Option<Link> {
         let (tx, rx) = mpsc::unbounded_channel();
+        let speed = Shared::default();
+        let its = speed.clone();
         let thread = std::thread::Builder::new()
             .name("together-link".into())
             .spawn(move || {
@@ -173,7 +194,7 @@ impl Link {
                     .enable_all()
                     .build();
                 if let Ok(rt) = rt {
-                    rt.block_on(live(key, friend, reach, hear, rx));
+                    rt.block_on(live(key, friend, reach, hear, rx, its));
                     // Whatever still looks for something must not hold the program up.
                     rt.shutdown_timeout(Duration::from_millis(200));
                 }
@@ -181,6 +202,7 @@ impl Link {
             .ok()?;
         Some(Link {
             tx,
+            speed,
             thread: Some(thread),
         })
     }
@@ -205,17 +227,31 @@ impl Link {
 
     /// For the thread that makes the pictures.
     pub fn outbox(&self) -> Outbox {
-        Outbox(self.tx.clone())
+        Outbox(self.tx.clone(), self.speed.clone())
     }
 }
 
 /// What goes to the friend. Without a connection it goes nowhere.
 #[derive(Clone)]
-pub struct Outbox(UnboundedSender<Do>);
+pub struct Outbox(UnboundedSender<Do>, Shared);
 
 impl Outbox {
+    /// Bits a second for the next picture, or `None` if it should not be made at all: nobody is
+    /// there, or too much is still on its way. A picture that was never compressed is not missed
+    /// by those that follow.
+    pub fn room(&self) -> Option<u32> {
+        let speed = lock(&self.1);
+        let s = speed.as_ref()?;
+        s.room(Instant::now()).then(|| s.bits())
+    }
+
     pub fn send(&self, f: Frame) {
         let _ = self.0.send(Do::Send(f));
+    }
+
+    /// Bits a second the line carries now, `None` without a connection.
+    pub fn bits(&self) -> Option<u32> {
+        lock(&self.1).as_ref().map(Speed::bits)
     }
 
     /// The camera was turned off.
@@ -249,39 +285,51 @@ enum Net {
     Gone(usize),
 }
 
-async fn live(
-    key: Key,
-    friend: Option<Friend>,
-    reach: Reach,
-    hear: Hear,
-    mut rx: UnboundedReceiver<Do>,
-) {
+async fn bind(key: &Key, reach: &Reach) -> Result<Endpoint, ()> {
     let quic = QuicTransportConfig::builder()
         .max_idle_timeout(SILENT.try_into().ok())
         .keep_alive_interval(SILENT / 4)
         .build();
-    let secret = SecretKey::from_bytes(&key.0);
-    let bound = match &reach {
-        Reach::Internet => {
-            let b = Endpoint::builder(presets::N0).secret_key(secret);
-            b.alpns(vec![ALPN.to_vec()])
-                .transport_config(quic)
-                .bind()
-                .await
-        }
-        Reach::Here(lookup) => {
-            let b = Endpoint::builder(presets::Minimal).secret_key(secret);
-            b.alpns(vec![ALPN.to_vec()])
-                .transport_config(quic)
-                .relay_mode(RelayMode::Disabled)
-                .address_lookup(lookup.clone())
-                .bind()
-                .await
-        }
+    let b = match reach {
+        Reach::Internet => Endpoint::builder(presets::N0),
+        Reach::Here(lookup) => Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .address_lookup(lookup.clone()),
+        Reach::Behind(proxy) => Endpoint::builder(presets::N0)
+            .clear_ip_transports()
+            .proxy_url((**proxy).clone()),
     };
-    let Ok(ep) = bound else {
-        hear(News::NotMet);
-        return;
+    let b = b.secret_key(SecretKey::from_bytes(&key.0));
+    let b = b.alpns(vec![ALPN.to_vec()]).transport_config(quic);
+    b.bind().await.map_err(drop)
+}
+
+async fn live(
+    key: Key,
+    mut friend: Option<Friend>,
+    reach: Reach,
+    hear: Hear,
+    mut rx: UnboundedReceiver<Do>,
+    speed: Shared,
+) {
+    let ep = loop {
+        match bind(&key, &reach).await {
+            Ok(ep) => break ep,
+            Err(()) => {
+                let again = tokio::time::Instant::now() + NO_NETWORK;
+                loop {
+                    tokio::select! {
+                        () = tokio::time::sleep_until(again) => break,
+                        d = rx.recv() => match d {
+                            None | Some(Do::Stop) => return,
+                            Some(Do::Invite | Do::Join(_)) => hear(News::NotMet),
+                            Some(Do::Forget) => friend = None,
+                            Some(_) => {}
+                        }
+                    }
+                }
+            }
+        }
     };
     if let Reach::Here(lookup) = &reach {
         lookup.add_endpoint_info(ep.addr());
@@ -302,7 +350,6 @@ async fn live(
         })
     };
     let me = key.friend();
-    let mut friend = friend;
     let mut ticket: Option<Ticket> = None;
     let mut line: Option<Line> = None;
     let mut count = 0;
@@ -332,6 +379,7 @@ async fn live(
                 Some(Do::Forget) => {
                     (friend, ticket) = (None, None);
                     if line.take().is_some() {
+                        *lock(&speed) = None;
                         hear(News::Down);
                     }
                 }
@@ -385,14 +433,17 @@ async fn live(
                     }
                     (dialing, tries) = (false, 0);
                     count += 1;
-                    let direct = c.paths().iter().any(|p| p.is_selected() && p.is_ip());
-                    line = Some(Line::new(c, count, hear.clone(), net_tx.clone()));
+                    let direct = direct(&c);
+                    *lock(&speed) = Some(Speed::new(direct));
+                    let of = speed.clone();
+                    line = Some(Line::new(c, count, hear.clone(), net_tx.clone(), of));
                     hear(News::Up { direct });
                     hear(News::Whole);
                 }
                 Some(Net::Gone(n)) => {
                     if line.as_ref().is_some_and(|l| l.number == n) {
                         line = None;
+                        *lock(&speed) = None;
                         hear(News::Down);
                         dial_at = tokio::time::Instant::now() + Duration::from_millis(300);
                     }
@@ -479,13 +530,20 @@ struct Line {
     c: Connection,
     number: usize,
     next: AtomicU32,
-    on_the_way: Arc<AtomicUsize>,
+    speed: Shared,
     tasks: Vec<tokio::task::JoinHandle<()>>,
 }
 
 impl Line {
-    fn new(c: Connection, number: usize, hear: Hear, net: UnboundedSender<Net>) -> Line {
+    fn new(
+        c: Connection,
+        number: usize,
+        hear: Hear,
+        net: UnboundedSender<Net>,
+        speed: Shared,
+    ) -> Line {
         let (tx, rx) = mpsc::unbounded_channel();
+        let way = tokio::spawn(watch(c.clone(), hear.clone(), speed.clone()));
         let incoming = tokio::spawn(receive(c.clone(), tx, hear.clone()));
         let order = tokio::spawn(order(c.clone(), rx, hear));
         let end = {
@@ -499,37 +557,46 @@ impl Line {
             c,
             number,
             next: AtomicU32::new(0),
-            on_the_way: Arc::default(),
-            tasks: vec![incoming, order, end],
+            speed,
+            tasks: vec![way, incoming, order, end],
         }
     }
 
     /// False: it was left out, and the next one has to be whole.
     fn send(&self, f: Frame) -> bool {
-        if self.on_the_way.load(Ordering::SeqCst) >= ON_THE_WAY || f.meta.len() > META {
+        let way = lock(&self.speed).as_ref().map_or(0, Speed::on_the_way);
+        if way >= ON_THE_WAY || f.meta.len() > META {
             return false;
         }
+        let n = self.next.fetch_add(1, Ordering::SeqCst);
         let mut b = Vec::with_capacity(f.data.len() + f.meta.len() + 8);
         b.push(FRAME);
-        b.extend(self.next.fetch_add(1, Ordering::SeqCst).to_le_bytes());
+        b.extend(n.to_le_bytes());
         b.push(u8::from(f.whole));
         b.extend((f.meta.len() as u16).to_le_bytes());
         b.extend(&f.meta);
         b.extend(&f.data);
-        let (c, way) = (self.c.clone(), self.on_the_way.clone());
-        way.fetch_add(1, Ordering::SeqCst);
+        if let Some(s) = &mut *lock(&self.speed) {
+            s.sent(n, b.len(), Instant::now());
+        }
+        let (c, speed) = (self.c.clone(), self.speed.clone());
         tokio::spawn(async move {
-            if let Some(s) = write_all(&c, &b).await {
-                let _ = s.stopped().await; // all of it arrived
+            // Older ones first: they are of no use after the others.
+            let older = -((n & 0x3FFF_FFFF) as i32) - 1;
+            let arrived = match write_all(&c, &b, older).await {
+                Some(s) => s.stopped().await.is_ok(),
+                None => false,
+            };
+            if let Some(s) = &mut *lock(&speed) {
+                s.done(n, arrived, Instant::now());
             }
-            way.fetch_sub(1, Ordering::SeqCst);
         });
         true
     }
 
     fn tell(&self, what: u8) {
         let c = self.c.clone();
-        tokio::spawn(async move { drop(write_all(&c, &[what]).await) });
+        tokio::spawn(async move { drop(write_all(&c, &[what], 0).await) });
     }
 }
 
@@ -540,8 +607,32 @@ impl Drop for Line {
     }
 }
 
-async fn write_all(c: &Connection, b: &[u8]) -> Option<SendStream> {
+fn direct(c: &Connection) -> bool {
+    c.paths().iter().any(|p| p.is_selected() && p.is_ip())
+}
+
+/// Most connections begin at a server and find the direct way after some seconds.
+async fn watch(c: Connection, hear: Hear, speed: Shared) {
+    let (mut now, mut told, mut since) = (direct(&c), true, Instant::now());
+    loop {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let new = direct(&c);
+        if new != now {
+            (now, since) = (new, Instant::now());
+            if let Some(s) = &mut *lock(&speed) {
+                s.other_way(new);
+            }
+        }
+        if now != told && (now || since.elapsed() > SEARCH) {
+            told = now;
+            hear(News::Way { direct: now });
+        }
+    }
+}
+
+async fn write_all(c: &Connection, b: &[u8], priority: i32) -> Option<SendStream> {
     let mut s = c.open_uni().await.ok()?;
+    s.set_priority(priority).ok()?;
     s.write_all(b).await.ok()?;
     s.finish().ok()?;
     Some(s)
@@ -602,7 +693,12 @@ async fn order(c: Connection, mut rx: UnboundedReceiver<Item<Frame>>, hear: Hear
         let due = order.due().unwrap_or_else(|| Instant::now() + SILENT);
         let out = tokio::select! {
             i = rx.recv() => match i {
-                Some(i) => order.add(i, Instant::now()),
+                Some(i) => {
+                    if let Some(p) = c.paths().iter().find(|p| p.is_selected()) {
+                        order.way(p.rtt());
+                    }
+                    order.add(i, Instant::now())
+                }
                 None => return,
             },
             () = tokio::time::sleep_until(due.into()) => order.ready(Instant::now()),
@@ -611,7 +707,7 @@ async fn order(c: Connection, mut rx: UnboundedReceiver<Item<Frame>>, hear: Hear
             match o {
                 Out::Ready(f) => hear(News::Frame(f)),
                 Out::Broken => {
-                    let _ = write_all(&c, &[WHOLE]).await;
+                    let _ = write_all(&c, &[WHOLE], 0).await;
                 }
             }
         }
