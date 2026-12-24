@@ -1,10 +1,11 @@
 [package]
 name = "together-detect"
-description = "Deterministic tile-region proposal for call windows (R-05 prototype). Std only, no I/O."
+description = "Deterministic tile-region proposal for call windows and face landmarks. No I/O."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+together-core.workspace = true
 
 [dev-dependencies]

@@ -61,7 +61,7 @@ test('mutations of a valid file are rejected', async () => {
   const mutate = (fn) => { const s = clone(base); fn(s); return s; };
   for (const [label, bad] of Object.entries({
     version0: mutate((s) => { s.version = 0; }),
-    version2: mutate((s) => { s.version = 2; }),
+    version3: mutate((s) => { s.version = 3; }),
     titleMatch: mutate((s) => { s.sources[0].match.window_title = 'x'; }),
     titleAsClass: mutate((s) => { s.sources[0].match.window_class = 'Some Title - App'; }),
     pathAsProcess: mutate((s) => { s.sources[0].match.process_name = 'C:\\Apps\\app.exe'; }),

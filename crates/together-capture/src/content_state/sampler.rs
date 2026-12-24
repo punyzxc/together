@@ -264,6 +264,7 @@ mod tests {
                 texture_size: ContentSize::new(w, h),
                 content_size: ContentSize::new(w, h),
                 generation: 1,
+                at: Instant::now(),
             }
         }
     }

@@ -1,6 +1,6 @@
 # ADR-0004: Виртуальная камера
 
-- Статус: **Archived** (Product Reset: виртуальная камера не часть продукта)
+- Статус: **Superseded** by [ADR-0009](0009-direct-cameras.md) (раньше Archived)
 - Источники: [R-02](../research/R-02-rtc.md)
 
 ## Контекст

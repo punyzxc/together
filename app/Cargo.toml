@@ -17,7 +17,13 @@ path = "src/main.rs"
 [dependencies]
 together-core.workspace = true
 together-capture = { path = "../crates/together-capture" }
+together-detect = { path = "../crates/together-detect" }
+together-camera = { path = "../crates/together-camera" }
+together-link = { path = "../crates/together-link" }
 together-overlay = { path = "../crates/together-overlay" }
+# Copies the invitation and reads the one of the friend; the window uses it already.
+arboard = { version = "3", default-features = false }
+together-system = { path = "../crates/together-system" }
 # Winit window + software renderer: no OpenGL/Skia stack, smaller exe, no GPU contention with
 # the card compositor, and idle UI repaints only on damage. `accessibility` = UI Automation.
 slint = { version = "=1.19.1", default-features = false, features = [
@@ -25,32 +31,43 @@ slint = { version = "=1.19.1", default-features = false, features = [
   "backend-winit",
   "renderer-software",
   "accessibility",
+  "unstable-winit-030",
   "compat-1-2",
 ] }
+
+# Decoration pictures.
+png = "0.18"
 
 [dependencies.windows]
 workspace = true
 features = [
+  "Wdk_System_Threading",
   "Win32_Foundation",
   "Win32_Graphics_Direct3D11",
+  "Win32_Graphics_Dwm",
   "Win32_Graphics_Dxgi_Common",
   "Win32_Graphics_Gdi",
+  "Win32_Globalization",
+  "Win32_System_Com",
   "Win32_System_Registry",
+  "Win32_System_SystemInformation",
   "Win32_System_Threading",
+  "Win32_UI_Accessibility",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_WindowsAndMessaging",
 ]
 
 [build-dependencies]
 slint-build = "=1.19.1"
-
-[dev-dependencies]
-png = "0.17"
+# Icon and version of the exe file.
+embed-resource = "3"
 
 # Test-only: a private off-screen window as a synthetic capture source.
 [dev-dependencies.windows]
 workspace = true
 features = [
+  "Win32_Graphics_Dxgi",
   "Win32_Graphics_Gdi",
   "Win32_System_LibraryLoader",
+  "Win32_System_ProcessStatus",
 ]

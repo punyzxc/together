@@ -1,378 +1,454 @@
 import { AboutSlint, Palette } from "std-widgets.slint";
-import { Theme, Motion } from "../../design/v2/ui/tokens.slint";
+import { Theme, Motion } from "../../design/v3/ui/tokens.slint";
 import { Icons } from "../../design/v2/ui/icons.slint";
-import { SourceState, Tone } from "../../design/v2/ui/components/state.slint";
-import { Button, ButtonKind, ButtonSize, IconButton } from "../../design/v2/ui/components/button.slint";
-import { NavItem } from "../../design/v2/ui/components/nav-item.slint";
-import { LogoMark } from "../../design/v2/ui/components/logo.slint";
-import { StatusBadge } from "../../design/v2/ui/components/status-badge.slint";
-import { Section, SectionHeader, SettingRow, PageHeader } from "../../design/v2/ui/components/section.slint";
-import { SourceRow } from "../../design/v2/ui/components/list-item.slint";
-import { Segmented } from "../../design/v2/ui/components/segmented.slint";
-import { Toggle } from "../../design/v2/ui/components/toggle.slint";
-import { Banner } from "../../design/v2/ui/components/banner.slint";
-import { EmptyState } from "../../design/v2/ui/components/empty-state.slint";
-import { Icon } from "../../design/v2/ui/components/icon.slint";
+import { Words, MainButton, PlainButton, PickRow, IconButton, PickTile, Segments, Slider, SwitchRow, Choice, Pressable } from "parts.slint";
 import { Tr } from "tr.slint";
 
-export { Theme, Tr, SourceState }
+export { Theme, Tr }
 
-export struct SourceItem {
-    kind: int,      // 0 Discord, 1 Telegram, 2 browser, 3 other
-    process: string,
-    width: int,
-    height: int,
+export enum Status { idle, looking, no-call, no-cameras, live, minimized, frozen, failed }
+export struct Pick { label: string, picture: image }
+export struct Worn { ears: image, bow: image, heart: image }
+export struct Mark { x: float, y: float, w: float, h: float }
+
+component Hint inherits Words { font-size: Theme.t-small; color: Theme.text-soft; }
+
+component Row inherits VerticalLayout {
+    in property <string> title;
+    spacing: 6px; alignment: start;
+    Hint { text: root.title; }
+    HorizontalLayout { spacing: 6px; @children }
 }
 
-// Normalized 0..1 rectangle on the still frame.
-export struct RegionItem { x: float, y: float, w: float, h: float }
-
-// Notice codes (0 = none) map to Tr strings in `notice-text`.
-component Label inherits Text {
-    font-family: Theme.font;
-    font-size: Theme.text-small;
-    color: Theme.text-secondary;
-    wrap: word-wrap;
-}
-
-component Step inherits HorizontalLayout {
-    in property <string> num;
-    in property <string> text;
-    spacing: Theme.space-3;
-    Rectangle {
-        width: 24px; height: 24px; border-radius: 12px; background: Theme.accent-subtle;
-        Text { text: root.num; font-family: Theme.font; font-size: Theme.text-small; font-weight: Theme.weight-semibold; color: Theme.accent; horizontal-alignment: center; vertical-alignment: center; }
-    }
-    VerticalLayout {
-        alignment: center;
-        Text { text: root.text; font-family: Theme.font; font-size: Theme.text-body; color: Theme.text-primary; wrap: word-wrap; }
+// A screen in miniature with two cards on it.
+component PlaceTile inherits PickTile {
+    in property <int> kind;
+    checkable: false;
+    screen := Rectangle {
+        width: 40px; height: 25px; border-radius: 4px; background: Theme.track;
+        property <[{x: length, y: length}]> at: root.kind == 0 ? [{x: 3px, y: 15px}, {x: 28px, y: 15px}]
+            : root.kind == 1 ? [{x: 28px, y: 4px}, {x: 28px, y: 14px}]
+            : root.kind == 2 ? [{x: 3px, y: 4px}, {x: 3px, y: 14px}]
+            : [{x: 10px, y: 3px}, {x: 21px, y: 3px}];
+        for a in self.at: Rectangle { x: a.x; y: a.y; width: 9px; height: 7px; border-radius: 2px; background: Theme.text; }
     }
 }
 
-// Still frame with draggable region rectangles. The holder has exactly the image aspect,
-// so pointer positions map to normalized coordinates without letterbox skew.
-component RegionEditor inherits Rectangle {
+// A picture in its own proportions, standing on `bottom`.
+component Accessory inherits Image {
+    in property <length> size;
+    in property <length> bottom;
+    width: self.size;
+    height: self.size * self.source.height / max(1, self.source.width);
+    y: self.bottom - self.height;
+}
+
+component Header inherits HorizontalLayout {
+    in property <string> title;
+    callback back();
+    padding: 10px; spacing: 6px; height: 56px;
+    IconButton { icon: Icons.chevron-left; label: Tr.back; clicked => { root.back(); } }
+    Words { text: root.title; font-size: 17px; font-weight: Theme.w-title; vertical-alignment: center; horizontal-stretch: 1; }
+}
+
+component MarkEditor inherits Rectangle {
     in property <image> still;
-    in property <float> aspect: 0;
-    in property <[RegionItem]> regions;
-    callback region-drawn(float, float, float, float);
-    callback region-removed(int);
-
+    in property <float> aspect;
+    in property <[Mark]> marks;
+    callback drawn(float, float, float, float);
+    callback removed(int);
     holder := Rectangle {
-        width: root.aspect > 0 ? min(root.width, root.height * root.aspect) : 0px;
-        height: root.aspect > 0 ? self.width / root.aspect : 0px;
-        x: (root.width - self.width) / 2;
-        y: (root.height - self.height) / 2;
-        border-radius: Theme.radius-md;
-        background: Theme.media;
-        clip: true;
-        Image { source: root.still; width: parent.width; height: parent.height; image-fit: fill; }
-        for r[i] in root.regions: Rectangle {
-            x: r.x * holder.width; y: r.y * holder.height;
-            width: r.w * holder.width; height: r.h * holder.height;
-            border-radius: Theme.radius-xs;
-            border-width: 2px; border-color: Theme.accent;
-            background: Theme.accent-subtle;
-            Rectangle {
-                x: 0; y: 0; height: 20px; width: lbl.preferred-width + 12px;
-                background: Theme.accent;
-                lbl := Text {
-                    x: 6px; text: Tr.participant + " " + (i + 1);
-                    font-family: Theme.font; font-size: Theme.text-caption; font-weight: Theme.weight-medium;
-                    color: Theme.on-accent; vertical-alignment: center;
-                }
-            }
-        }
-        // Rectangle being dragged.
-        if ta.pressed: Rectangle {
-            x: min(ta.pressed-x, ta.mouse-x); y: min(ta.pressed-y, ta.mouse-y);
-            width: abs(ta.mouse-x - ta.pressed-x); height: abs(ta.mouse-y - ta.pressed-y);
-            border-width: 2px; border-color: Theme.accent; border-radius: Theme.radius-xs;
-            background: Theme.accent-subtle;
-        }
+        width: min(root.width, root.height * root.aspect); height: self.width / root.aspect;
+        border-radius: 8px; clip: true; background: Theme.track;
+        Image { source: root.still; width: 100%; height: 100%; image-fit: fill; image-rendering: smooth; }
         ta := TouchArea {
             mouse-cursor: crosshair;
             pointer-event(e) => {
-                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) {
-                    root.region-drawn(self.pressed-x / holder.width, self.pressed-y / holder.height,
-                        self.mouse-x / holder.width, self.mouse-y / holder.height);
+                if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                    root.drawn(self.pressed-x / holder.width, self.pressed-y / holder.height, self.mouse-x / holder.width, self.mouse-y / holder.height);
                 }
             }
+        }
+        for m[i] in root.marks: Pressable {
+            x: m.x * holder.width; y: m.y * holder.height; width: m.w * holder.width; height: m.h * holder.height;
+            label: Tr.person + " " + (i + 1);
+            ring-radius: 6px; border-radius: 6px; border-width: 2px;
+            border-color: Theme.mark; background: self.hovered ? Theme.veil : Theme.mark-fill;
+            clicked => { root.removed(i); }
+            if self.hovered: Image { source: Icons.x; width: 22px; height: 22px; colorize: Theme.mark; }
+        }
+        if ta.pressed: Rectangle {
+            x: min(ta.pressed-x, ta.mouse-x); y: min(ta.pressed-y, ta.mouse-y);
+            width: abs(ta.mouse-x - ta.pressed-x); height: abs(ta.mouse-y - ta.pressed-y);
+            border-radius: 6px; border-width: 2px; border-color: Theme.mark; background: Theme.mark-fill;
         }
     }
 }
 
 export component MainWindow inherits Window {
     title: "Together";
-    icon: @image-url("../../assets/brand/preview/logo-color-256.png");
-    min-width: 860px; min-height: 600px;
-    preferred-width: 1000px; preferred-height: 680px;
+    icon: @image-url("../../design/v3/app-icon.png");
+    width: root.page == 2 ? 760px : 360px;   // room to draw on the call picture
+    height: 560px;
     background: Theme.bg;
     default-font-family: Theme.font;
 
-    in-out property <int> page: 0;
+    in-out property <int> page: 0;           // 0 main, 1 settings, 2 marking, 3 call window, 4 restart Discord
+    in property <Status> status: Status.idle;
+    in property <[string]> people;           // "everyone" and one name per card
+    in property <int> cards;                 // on the screen now
+    in property <Worn> worn;                 // what the two cards on the start screen wear
+
+    in property <[Pick]> frames;
+    in property <[Pick]> masks;
+    in-out property <int> chosen: -1;        // -1 = everyone
+    in property <int> shape;
+    in property <int> frame;
+    in property <int> mask;
+    in property <float> size: 0.3;
+    in property <bool> clicks;
+    in property <bool> has-hotkey: true;
+
+    in property <bool> auto-show;
+    in property <bool> autostart;
+    in property <bool> subtitles: true;
+    in property <bool> alive: false;
+    in property <bool> private-cards: true;
+    in property <int> smooth: 1;
+    in property <int> theme-mode;
+    in property <int> language;
     in property <string> version;
-    in property <[SourceItem]> sources;
-    in-out property <int> selected: -1;
+    in property <[string]> windows;
+
     in property <image> still;
-    in property <float> still-aspect: 0;
-    in property <[RegionItem]> regions;
-    in property <SourceState> source-state: SourceState.none;
-    in property <bool> source-ready: false;     // a source is picked and a still exists
-    in property <bool> grabbing: false;
-    in property <bool> cards-visible: false;
-    in property <int> notice: 0;
-    in-out property <bool> click-through: false;
-    in-out property <int> lang: 0;
-    in-out property <int> theme-mode: 0;
-    in-out property <bool> reduce-motion: false;
+    in property <float> still-aspect;
+    in property <[Mark]> marks;
+    in property <bool> by-hand;
+    in property <int> choices;               // cards whose looks are chosen here
+    in property <bool> friend-known;
+    in property <bool> friend-up;
+    in property <bool> friend-direct: true;
+    callback invite-text();
+    callback accept();
+    in property <string> friend-note;
+    in property <bool> me-here;              // the own card is on the screen
+    in property <bool> only-me;              // the own card is the only one: no call is needed
+    property <bool> calm: status == Status.live || (only-me && (status == Status.no-call || status == Status.looking || status == Status.no-cameras));
+    in property <bool> own;                  // Together uses the own camera
+    in property <string> own-note;           // why it gives no picture
+    in property <[string]> cameras;
+    in property <int> camera;
+    in property <bool> sleepy;               // Discord will stop drawing under other windows
 
-    callback refresh-sources();
-    callback select-source(int);
-    callback region-drawn(float, float, float, float);
-    callback remove-region(int);
-    callback refresh-still();
-    callback show-cards();
-    callback hide-cards();
-    callback click-through-changed(bool);
-    callback lang-changed(int);
-    callback theme-changed(int);
-    callback motion-changed(bool);
-    callback dismiss-notice();
+    callback main-action();
+    callback cancel();
+    callback wake-now();
+    callback wake-later();
+    callback pick-shape(int);
+    callback pick-frame(int);
+    callback pick-mask(int);
+    callback pick-place(int);
+    callback size-moved(float);
+    callback chosen-changed();
+    callback set-clicks(bool);
+    callback set-auto-show(bool);
+    callback set-autostart(bool);
+    callback set-subtitles(bool);
+    callback set-alive-mode(bool);
+    callback set-private(bool);
+    callback open-own();
+    callback own-switched(bool);
+    callback own-now();
+    callback invite();
+    callback join();
+    callback forget-friend();
+    callback pick-camera(int);
+    callback set-smooth(int);
+    callback set-theme(int);
+    callback set-language(int);
+    callback open-windows();
+    callback pick-window(int);
+    callback open-marking();
+    callback marking-done();
+    callback marking-auto();
+    callback mark-drawn(float, float, float, float);
+    callback mark-removed(int);
 
-    pure function kind-label(k: int) -> string {
-        k == 0 ? Tr.kind-discord : k == 1 ? Tr.kind-telegram : k == 2 ? Tr.kind-browser : Tr.kind-other
-    }
-    pure function notice-text(n: int) -> string {
-        n == 1 ? Tr.notice-grab-failed : n == 2 ? Tr.notice-minimized : n == 3 ? Tr.notice-start-failed
-        : n == 4 ? Tr.notice-need-region : n == 5 ? Tr.notice-need-source : n == 6 ? Tr.notice-overlay-failed
-        : n == 7 ? Tr.notice-window-gone : n == 8 ? Tr.notice-hotkey-failed : ""
-    }
-    pure function state-text(s: SourceState) -> string {
-        s == SourceState.live ? Tr.state-live : s == SourceState.paused ? Tr.state-paused
-        : s == SourceState.lost ? Tr.state-lost : root.grabbing ? Tr.state-grabbing
-        : root.source-ready ? Tr.state-ready : Tr.state-idle
-    }
-    property <string> badge-text: state-text(root.source-state);
+    property <string> headline: status == Status.looking ? Tr.looking : status == Status.no-call ? Tr.no-call
+        : status == Status.no-cameras ? Tr.no-cameras : status == Status.minimized ? Tr.minimized
+        : status == Status.frozen ? Tr.frozen : status == Status.failed ? Tr.failed : status == Status.live ? Tr.live : Tr.idle;
+    property <string> hint: status == Status.looking ? Tr.looking-hint : status == Status.no-call ? (own ? Tr.own-wait-hint : Tr.no-call-hint)
+        : status == Status.no-cameras ? Tr.no-cameras-hint : status == Status.minimized ? Tr.minimized-hint
+        : status == Status.frozen ? Tr.frozen-hint : status == Status.failed ? Tr.failed-hint : status == Status.live ? "" : Tr.idle-hint;
 
-    // Keep std-widgets palette (AboutSlint artwork) in sync with the app theme.
+    // Pictures are prepared for the exact pixel size, so they are sharp at any screen scale.
+    out property <float> scale: 1px / 1phx;
+    callback rescaled();
+    changed scale => { root.rescaled(); }
+
+    property <bool> dark-now: Theme.dark;
+    changed dark-now => { Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light; }
     init => { Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light; }
-    changed dark-theme => { Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light; }
-    property <bool> dark-theme: Theme.dark;
 
-    HorizontalLayout {
+    // ------------------------------------------------------------ no cameras on the screen
+    if root.page == 0 && root.cards == 0: VerticalLayout {
         Rectangle {
-            width: Theme.sidebar-width;
-            background: Theme.sidebar;
+            height: 220px; background: Theme.accent; clip: true;
+            // A film with two cards on top of it.
+            Image { source: @image-url("../../design/v3/start/screen.svg"); width: 360px; height: 220px; }
+            Accessory { source: root.worn.ears; x: 30px; bottom: 116px; size: 96px; }
+            Image { source: @image-url("../../design/v3/start/cards.svg"); width: 360px; height: 220px; }
+            Accessory { source: root.worn.bow; x: 254px; bottom: 116px; size: 56px; }
+            Accessory { source: root.worn.heart; x: 106px; bottom: 194px; size: 38px; }
+            IconButton { x: parent.width - self.width - 10px; y: 10px; on-picture: true; icon: Icons.settings; label: Tr.settings; clicked => { root.page = 1; } }
+        }
+        VerticalLayout {
+            vertical-stretch: 1; padding: Theme.gutter; padding-top: 28px; spacing: 8px;
+            Words { text: root.headline; font-size: Theme.t-title; font-weight: Theme.w-title; }
+            Words { text: root.hint; color: Theme.text-soft; }
+            Rectangle { vertical-stretch: 1; }
+            if root.status == Status.no-cameras: PlainButton { text: Tr.mark; clicked => { root.open-marking(); } }
+            if root.status == Status.no-call: PlainButton { text: Tr.source; clicked => { root.open-windows(); } }
+            if root.status == Status.frozen && root.sleepy: MainButton { text: Tr.wake-now; clicked => { root.page = 4; } }
+            if root.own-note != "": Rectangle {
+                background: Theme.warning; border-radius: Theme.r-tile;
+                VerticalLayout { padding: 10px; Words { text: root.own-note; font-size: Theme.t-small; color: Theme.on-warning; } }
+            }
+            if root.friend-known && !(root.status == Status.frozen && root.sleepy): MainButton { text: Tr.own-now; clicked => { root.own-now(); } }
+            if root.friend-known && (root.status == Status.idle || root.own): PlainButton { text: Tr.friend; clicked => { root.page = 6; } }
+            if !root.friend-known && !(root.status == Status.frozen && root.sleepy): MainButton { text: Tr.friend-invite-camera; clicked => { root.invite(); } }
+            if !root.friend-known: PlainButton { text: Tr.own-now; clicked => { root.own-now(); } }
+            if root.status == Status.idle && !root.own: PlainButton { text: Tr.show; clicked => { root.main-action(); } }
+            if root.status != Status.idle: PlainButton { text: Tr.cancel; clicked => { root.cancel(); } }
+        }
+    }
+
+    // ------------------------------------------------------------ cameras on the screen
+    if root.page == 0 && root.cards > 0: VerticalLayout {
+        padding: Theme.gutter; padding-top: 10px; spacing: 12px;
+        HorizontalLayout {
+            height: 36px; spacing: 8px;
+            VerticalLayout { alignment: center; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: root.calm ? Theme.live : Theme.accent; } }
+            Words { text: Tr.live; font-size: 17px; font-weight: Theme.w-title; vertical-alignment: center; horizontal-stretch: 1; }
+            IconButton { icon: Icons.settings; label: Tr.settings; clicked => { root.page = 1; } }
+        }
+        if !root.calm: Rectangle {
+            background: Theme.warning; border-radius: Theme.r-tile;
             VerticalLayout {
-                padding: Theme.space-3; padding-top: Theme.space-4; spacing: 2px;
-                HorizontalLayout {
-                    height: 40px; padding-left: Theme.space-3; spacing: Theme.space-2 + 2px; alignment: start;
-                    VerticalLayout { alignment: center; LogoMark { width: 24px; } }
-                    Text { text: "Together"; font-family: Theme.font; font-size: Theme.text-title; font-weight: Theme.weight-semibold; color: Theme.text-primary; vertical-alignment: center; }
-                }
-                Rectangle { height: Theme.space-3; }
-                NavItem { text: Tr.nav-home; icon: Icons.house; selected: root.page == 0; clicked => { root.page = 0; } }
-                NavItem { text: Tr.nav-sources; icon: Icons.app-window; selected: root.page == 1; clicked => { root.page = 1; root.refresh-sources(); } }
-                NavItem { text: Tr.nav-settings; icon: Icons.settings; selected: root.page == 2; clicked => { root.page = 2; } }
-                Rectangle { vertical-stretch: 1; }
-                VerticalLayout {
-                    padding-left: Theme.space-3; padding-right: Theme.space-3; padding-bottom: Theme.space-3; spacing: Theme.space-2;
-                    HorizontalLayout { alignment: start; StatusBadge { state: root.source-state; text-override: root.badge-text; } }
-                }
-                Rectangle { height: 1px; background: Theme.border; }
-                Rectangle { height: Theme.space-2; }
-                NavItem { text: Tr.nav-about; icon: Icons.info; selected: root.page == 3; clicked => { root.page = 3; } }
+                padding: 10px; spacing: 2px;
+                Words { text: root.headline; font-size: 13px; font-weight: Theme.w-strong; color: Theme.on-warning; }
+                Words { text: root.hint; font-size: Theme.t-small; color: Theme.on-warning; }
             }
         }
-        Rectangle { width: 1px; background: Theme.border; }
-        Rectangle {
-            horizontal-stretch: 1;
-            VerticalLayout {
-                padding-left: Theme.space-8; padding-right: Theme.space-8;
-                padding-top: Theme.space-5; padding-bottom: Theme.space-6;
-                spacing: Theme.space-4;
+        if root.own-note != "": Rectangle {
+            background: Theme.warning; border-radius: Theme.r-tile;
+            VerticalLayout { padding: 10px; Words { text: root.own-note; font-size: Theme.t-small; color: Theme.on-warning; } }
+        }
+        if root.sleepy: Rectangle {
+            background: Theme.tile; border-radius: Theme.r-tile;
+            HorizontalLayout {
+                padding: 10px; spacing: 10px;
+                VerticalLayout { horizontal-stretch: 1; alignment: center; Hint { text: Tr.wake-notice; } }
+                VerticalLayout { alignment: center; PlainButton { text: Tr.wake-fix; clicked => { root.page = 4; } } }
+            }
+        }
+        Row {
+            title: Tr.shape;
+            PickTile { tinted: true; label: Tr.shape-soft; picture: @image-url("../../design/v3/icons/soft.svg"); checked: root.shape == 0; clicked => { root.pick-shape(0); } }
+            PickTile { tinted: true; label: Tr.shape-circle; picture: @image-url("../../design/v3/icons/circle.svg"); checked: root.shape == 1; clicked => { root.pick-shape(1); } }
+            PickTile { tinted: true; label: Tr.shape-heart; picture: @image-url("../../design/v3/icons/heart.svg"); checked: root.shape == 2; clicked => { root.pick-shape(2); } }
+            PickTile { tinted: true; label: Tr.shape-straight; picture: @image-url("../../design/v3/icons/straight.svg"); checked: root.shape == 3; clicked => { root.pick-shape(3); } }
+        }
+        if root.choices > 1 && root.calm: Segments {
+            items: root.people;
+            current: root.chosen + 1;
+            picked(i) => { root.chosen = i - 1; root.chosen-changed(); }
+        }
+        Row {
+            title: Tr.frame;
+            for f[i] in root.frames: PickTile { shelf: true; label: f.label; picture: f.picture; tinted: i == 0; picture-size: i == 0 ? 18px : 34px; checked: root.frame == i; clicked => { root.pick-frame(i); } }
+        }
+        Row {
+            title: Tr.mask;
+            for m[i] in root.masks: PickTile { shelf: true; label: m.label; picture: m.picture; tinted: i == 0; picture-size: i == 0 ? 18px : 34px; checked: root.mask == i; clicked => { root.pick-mask(i); } }
+        }
+        HorizontalLayout {
+            spacing: 14px;
+            Hint { text: Tr.size; vertical-alignment: center; }
+            Slider { horizontal-stretch: 1; label: Tr.size; value: root.size; moved(v) => { root.size-moved(v); } }
+        }
+        if root.calm && !root.sleepy && root.own-note == "": Row {
+            title: Tr.place;
+            for s[i] in [Tr.place-corners, Tr.place-right, Tr.place-left, Tr.place-top]: PlaceTile { label: s; kind: i; clicked => { root.pick-place(i); } }
+        }
+        Rectangle { vertical-stretch: 1; }
+        HorizontalLayout {
+            spacing: 8px;
+            if root.only-me && root.me-here: PlainButton { horizontal-stretch: 1; height: 46px; text: root.friend-known ? Tr.friend : Tr.friend-invite; clicked => { if (root.friend-known) { root.page = 6; } else { root.invite(); } } }
+            if !root.me-here && root.own-note == "": MainButton { horizontal-stretch: 1; text: Tr.own-short; clicked => { root.own-now(); } }
+            PlainButton { horizontal-stretch: 1; height: 46px; text: Tr.hide; clicked => { root.cancel(); } }
+        }
+    }
 
-                if root.notice != 0: Banner {
-                    tone: Tone.warning; icon: Icons.triangle-exclamation-point;
-                    title: Tr.notice-title; body: root.notice-text(root.notice);
-                    IconButton { icon: Icons.x; label: Tr.close-notice; small: true; clicked => { root.dismiss-notice(); } }
+    // ------------------------------------------------------------ settings
+    if root.page == 1: VerticalLayout {
+        Header { title: Tr.settings; back => { root.page = 0; } }
+        Flickable {
+            content-height: list.preferred-height;
+            list := VerticalLayout {
+                width: 100%;
+                padding-left: Theme.gutter; padding-right: Theme.gutter; padding-bottom: Theme.gutter;
+                SwitchRow { title: Tr.own; hint: Tr.own-hint; on: root.own; flipped(v) => { root.own-switched(v); if (v) { root.open-own(); } } }
+                HorizontalLayout {
+                    padding-top: 9px; padding-bottom: 9px; spacing: 14px;
+                    VerticalLayout { horizontal-stretch: 1; alignment: center; spacing: 2px; Words { text: Tr.friend; } Hint { text: root.friend-up ? Tr.friend-is-up : root.friend-known ? Tr.friend-away : Tr.friend-hint; } }
+                    VerticalLayout { alignment: center; PlainButton { text: Tr.friend-open; clicked => { root.page = 6; } } }
                 }
+                SwitchRow { title: Tr.auto; hint: Tr.auto-hint; on: root.auto-show; flipped(v) => { root.set-auto-show(v); } }
+                SwitchRow { title: Tr.autostart; on: root.autostart; flipped(v) => { root.set-autostart(v); } }
+                SwitchRow { title: Tr.alive; hint: Tr.alive-hint; on: root.alive; flipped(v) => { root.set-alive-mode(v); } }
+                SwitchRow { title: Tr.clicks; hint: root.has-hotkey ? Tr.clicks-hint : Tr.clicks-no-key; enabled: root.has-hotkey; on: root.clicks; flipped(v) => { root.set-clicks(v); } }
+                SwitchRow { title: Tr.subtitles; hint: Tr.subtitles-hint; on: root.subtitles; flipped(v) => { root.set-subtitles(v); } }
+                SwitchRow { title: Tr.private; hint: Tr.private-hint; on: root.private-cards; flipped(v) => { root.set-private(v); } }
+                Choice { title: Tr.smooth; items: [Tr.smooth-eco, Tr.smooth-normal, Tr.smooth-high]; current: root.smooth; picked(i) => { root.set-smooth(i); } }
+                Choice { title: Tr.theme; items: [Tr.theme-system, Tr.theme-light, Tr.theme-dark]; current: root.theme-mode; picked(i) => { root.set-theme(i); } }
+                Choice { title: Tr.language; items: [Tr.language-system, Tr.language-ru, Tr.language-en]; current: root.language; picked(i) => { root.set-language(i); } }
+                HorizontalLayout {
+                    padding-top: 9px; padding-bottom: 9px; spacing: 14px;
+                    VerticalLayout { horizontal-stretch: 1; alignment: center; spacing: 2px; Words { text: Tr.source; } Hint { text: Tr.source-hint; } }
+                    VerticalLayout { alignment: center; PlainButton { text: Tr.source-pick; clicked => { root.open-windows(); } } }
+                }
+                HorizontalLayout {
+                    padding-top: 9px; padding-bottom: 18px; spacing: 14px;
+                    VerticalLayout { horizontal-stretch: 1; alignment: center; spacing: 2px; Words { text: Tr.marks; } Hint { text: Tr.marks-hint; } }
+                    VerticalLayout { alignment: center; PlainButton { text: Tr.mark; clicked => { root.open-marking(); } } }
+                }
+                Rectangle { height: 1px; background: Theme.line; }
+                VerticalLayout {
+                    spacing: 10px; padding-top: 16px;
+                    Hint { text: Tr.about; }
+                    Hint { text: "Together " + root.version + ". " + Tr.licences; }
+                    AboutSlint { height: 84px; }
+                }
+            }
+        }
+    }
 
-                // ---------------- Главная ----------------
-                if root.page == 0: VerticalLayout {
-                    spacing: Theme.space-4;
-                    PageHeader { title: Tr.home-title; subtitle: Tr.home-subtitle; }
-                    if root.source-state == SourceState.paused: Banner {
-                        tone: Tone.warning; icon: Icons.pause; title: Tr.paused-title; body: Tr.paused-body;
-                    }
-                    if root.source-state == SourceState.lost: Banner {
-                        tone: Tone.danger; icon: Icons.unplug; title: Tr.lost-title; body: Tr.lost-body;
-                    }
-                    Section {
-                        SectionHeader { title: Tr.cards-title; description: root.cards-visible ? Tr.cards-count + ": " + root.regions.length : Tr.cards-none; }
-                        HorizontalLayout {
-                            spacing: Theme.space-2;
-                            if !root.cards-visible: Button {
-                                kind: ButtonKind.primary; has-icon: true; icon: Icons.eye; text: Tr.show-cards;
-                                enabled: root.source-ready && !root.grabbing && root.regions.length > 0;
-                                clicked => { root.show-cards(); }
-                            }
-                            if root.cards-visible: Button {
-                                has-icon: true; icon: Icons.eye-off; text: Tr.hide-cards;
-                                clicked => { root.hide-cards(); }
-                            }
-                            Button { kind: ButtonKind.ghost; text: Tr.go-sources; has-icon: true; icon: Icons.app-window; clicked => { root.page = 1; root.refresh-sources(); } }
-                            Rectangle { horizontal-stretch: 1; }
-                        }
-                        SettingRow {
-                            title: Tr.click-through-title; description: Tr.click-through-desc;
-                            Toggle { label: Tr.click-through-title; checked: root.click-through; toggled(v) => { root.click-through = v; root.click-through-changed(v); } }
-                        }
-                    }
-                    if root.click-through: Banner {
-                        tone: Tone.warning; icon: Icons.mouse-pointer-click;
-                        title: Tr.click-through-warn-title; body: Tr.click-through-warn-body;
-                    }
-                    Section {
-                        Step { num: "1"; text: Tr.home-step-1; }
-                        Step { num: "2"; text: Tr.home-step-2; }
-                        Step { num: "3"; text: Tr.home-step-3; }
-                    }
-                    Rectangle { vertical-stretch: 1; }
+    // ------------------------------------------------------------ marking
+    if root.page == 2: VerticalLayout {
+        Header { title: Tr.mark-title; back => { root.page = 0; } }
+        VerticalLayout {
+            vertical-stretch: 1;
+            padding-left: Theme.gutter; padding-right: Theme.gutter; padding-bottom: Theme.gutter; spacing: 14px;
+            Hint { text: Tr.mark-hint; }
+            Rectangle {
+                vertical-stretch: 1;
+                if root.still-aspect > 0: MarkEditor {
+                    still: root.still; aspect: root.still-aspect; marks: root.marks;
+                    drawn(a, b, c, d) => { root.mark-drawn(a, b, c, d); }
+                    removed(i) => { root.mark-removed(i); }
                 }
+                if root.still-aspect <= 0: Words { text: Tr.mark-empty; width: parent.width - 40px; color: Theme.text-soft; horizontal-alignment: center; vertical-alignment: center; }
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                Rectangle { horizontal-stretch: 1; }
+                if root.by-hand: PlainButton { height: 46px; text: Tr.mark-auto; clicked => { root.marking-auto(); } }
+                MainButton { width: 180px; text: Tr.done; enabled: root.marks.length > 0; clicked => { root.marking-done(); } }
+            }
+        }
+    }
 
-                // ---------------- Источники ----------------
-                if root.page == 1: VerticalLayout {
-                    spacing: Theme.space-4;
-                    PageHeader { title: Tr.sources-title; subtitle: Tr.sources-subtitle; }
-                    HorizontalLayout {
-                        spacing: Theme.space-4; vertical-stretch: 1;
-                        VerticalLayout {
-                            width: 270px; spacing: Theme.space-3;
-                            Section {
-                                pad: Theme.space-2; vertical-stretch: 1;
-                                HorizontalLayout {
-                                    padding-left: Theme.space-2; padding-top: Theme.space-1;
-                                    SectionHeader { title: Tr.windows-header; IconButton { icon: Icons.refresh-cw; label: Tr.refresh-list; clicked => { root.refresh-sources(); } } }
-                                }
-                                if root.sources.length == 0: HorizontalLayout { padding: Theme.space-3; Label { text: Tr.no-windows; } }
-                                VerticalLayout {
-                                    spacing: 2px;
-                                    for s[i] in root.sources: SourceRow {
-                                        title: s.process;
-                                        meta: s.width + "×" + s.height;
-                                        kind-label: root.kind-label(s.kind);
-                                        selected: root.selected == i;
-                                        clicked => { root.select-source(i); }
-                                    }
-                                }
-                                Rectangle { vertical-stretch: 1; }
-                            }
-                            HorizontalLayout {
-                                padding-left: Theme.space-1; spacing: Theme.space-2;
-                                Icon { source: Icons.lock; size: 14px; }
-                                Label { text: Tr.privacy-note; font-size: Theme.text-caption; horizontal-stretch: 1; }
-                            }
-                        }
-                        Section {
-                            horizontal-stretch: 1;
-                            SectionHeader {
-                                title: Tr.regions-header; description: Tr.regions-hint;
-                                Button { size: ButtonSize.small; kind: ButtonKind.ghost; has-icon: true; icon: Icons.refresh-cw; text: Tr.refresh-still; enabled: root.selected >= 0 && !root.grabbing; clicked => { root.refresh-still(); } }
-                            }
-                            if root.still-aspect > 0: RegionEditor {
-                                vertical-stretch: 1;
-                                still: root.still; aspect: root.still-aspect; regions: root.regions;
-                                region-drawn(a, b, c, d) => { root.region-drawn(a, b, c, d); }
-                            }
-                            if root.still-aspect <= 0: Rectangle {
-                                vertical-stretch: 1;
-                                Label { text: root.grabbing ? Tr.state-grabbing : Tr.preview-empty; horizontal-alignment: center; vertical-alignment: center; }
-                            }
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                for r[i] in root.regions: Rectangle {
-                                    height: Theme.control-sm; border-radius: Theme.radius-sm; background: Theme.neutral-fill;
-                                    border-width: Theme.border-width; border-color: Theme.border;
-                                    HorizontalLayout {
-                                        padding-left: Theme.space-2 + 2px; padding-right: 2px; spacing: Theme.space-1;
-                                        Text { text: Tr.participant + " " + (i + 1); font-family: Theme.font; font-size: Theme.text-small; color: Theme.text-primary; vertical-alignment: center; }
-                                        VerticalLayout { alignment: center; IconButton { icon: Icons.x; label: Tr.remove-region + " " + (i + 1); small: true; clicked => { root.remove-region(i); } } }
-                                    }
-                                }
-                                Rectangle { horizontal-stretch: 1; }
-                                if !root.cards-visible: Button {
-                                    kind: ButtonKind.primary; has-icon: true; icon: Icons.eye; text: Tr.show-cards;
-                                    enabled: root.source-ready && !root.grabbing && root.regions.length > 0;
-                                    clicked => { root.show-cards(); }
-                                }
-                                if root.cards-visible: Button { has-icon: true; icon: Icons.eye-off; text: Tr.hide-cards; clicked => { root.hide-cards(); } }
-                            }
-                        }
-                    }
-                }
+    // ------------------------------------------------------------ restart Discord
+    if root.page == 4: VerticalLayout {
+        Header { title: "Discord"; back => { root.page = 0; } }
+        VerticalLayout {
+            vertical-stretch: 1; padding: Theme.gutter; padding-top: 14px; spacing: 10px;
+            Words { text: Tr.wake-title; font-size: Theme.t-title; font-weight: Theme.w-title; }
+            Words { text: Tr.wake-text; color: Theme.text-soft; }
+            Words { text: Tr.wake-call; color: Theme.text-soft; }
+            Rectangle { vertical-stretch: 1; }
+            MainButton { text: Tr.wake-now; clicked => { root.wake-now(); } }
+            PlainButton { text: Tr.wake-later; clicked => { root.wake-later(); } }
+        }
+    }
 
-                // ---------------- Настройки ----------------
-                if root.page == 2: VerticalLayout {
-                    spacing: Theme.space-4;
-                    PageHeader { title: Tr.settings-title; subtitle: Tr.settings-subtitle; }
-                    Section {
-                        SettingRow {
-                            divider: false; title: Tr.language; description: Tr.language-desc;
-                            Segmented { width: 220px; items: [Tr.lang-ru, Tr.lang-en]; current: root.lang; changed(i) => { root.lang = i; root.lang-changed(i); } }
-                        }
-                        SettingRow {
-                            title: Tr.theme; description: Tr.theme-desc;
-                            Segmented { width: 300px; items: [Tr.theme-system, Tr.theme-dark, Tr.theme-light]; current: root.theme-mode; changed(i) => { root.theme-mode = i; root.theme-changed(i); } }
-                        }
-                        SettingRow {
-                            title: Tr.reduce-motion; description: Tr.reduce-motion-desc;
-                            Toggle { label: Tr.reduce-motion; checked: root.reduce-motion; toggled(v) => { root.reduce-motion = v; root.motion-changed(v); } }
-                        }
-                    }
-                    Rectangle { vertical-stretch: 1; }
+    // ------------------------------------------------------------ own camera
+    if root.page == 5: VerticalLayout {
+        Header { title: Tr.own-title; back => { root.page = 1; } }
+        VerticalLayout {
+            vertical-stretch: 1; padding: Theme.gutter; padding-top: 6px; spacing: 10px;
+            Words { text: Tr.own-text; }
+            Words { text: Tr.own-step; }
+            Words { text: Tr.own-private; font-size: Theme.t-small; color: Theme.text-soft; }
+            if root.cameras.length > 1: Hint { text: Tr.own-which; }
+            if root.cameras.length > 1: Flickable {
+                vertical-stretch: 1; min-height: 46px;
+                content-height: which.preferred-height;
+                which := VerticalLayout {
+                    width: 100%; alignment: start; spacing: 6px;
+                    for c[i] in root.cameras: PickRow { text: c; checked: root.camera == i; clicked => { root.pick-camera(i); } }
                 }
+            }
+            if root.cameras.length <= 1: Rectangle { vertical-stretch: 1; }
+            if root.own-note != "": Rectangle {
+                background: Theme.warning; border-radius: Theme.r-tile;
+                VerticalLayout { padding: 10px; Words { text: root.own-note; font-size: Theme.t-small; color: Theme.on-warning; } }
+            }
+            if !root.own: MainButton { text: Tr.own-on; clicked => { root.own-switched(true); } }
+            if root.own: PlainButton { text: Tr.own-off; clicked => { root.own-switched(false); } }
+        }
+    }
 
-                // ---------------- О программе ----------------
-                if root.page == 3: VerticalLayout {
-                    spacing: Theme.space-4;
-                    PageHeader { title: Tr.about-title; }
-                    Section {
-                        HorizontalLayout {
-                            spacing: Theme.space-4;
-                            Rectangle {
-                                width: 64px; height: 64px; border-radius: 15px; background: Theme.brand;
-                                LogoMark { width: 40px; tint: Theme.brand-ink; }
-                            }
-                            VerticalLayout {
-                                alignment: center; spacing: 2px;
-                                Text { text: "Together"; font-family: Theme.font; font-size: Theme.text-heading; font-weight: Theme.weight-semibold; color: Theme.text-primary; }
-                                Label { text: Tr.about-version + " " + root.version; }
-                                Label { text: Tr.about-tagline; }
-                            }
-                        }
-                    }
-                    HorizontalLayout {
-                        spacing: Theme.space-4;
-                        Section {
-                            horizontal-stretch: 1;
-                            SectionHeader { title: Tr.about-licenses; }
-                            SettingRow { divider: false; title: "Slint"; description: Tr.about-slint; }
-                            SettingRow { title: "Inter"; description: "SIL Open Font License 1.1"; }
-                            SettingRow { title: "Lucide"; description: "ISC, MIT (Feather)"; }
-                        }
-                        Section {
-                            width: 300px;
-                            AboutSlint { height: 150px; }
-                        }
-                    }
-                    Section {
-                        SectionHeader { title: Tr.about-privacy-title; }
-                        Label { text: Tr.about-privacy-body; }
-                    }
-                    Rectangle { vertical-stretch: 1; }
-                }
+    // ------------------------------------------------------------ friend
+    if root.page == 6: VerticalLayout {
+        Header { title: Tr.friend; back => { root.page = 0; } }
+        VerticalLayout {
+            vertical-stretch: 1; padding: Theme.gutter; padding-top: 6px; spacing: 10px;
+            if root.friend-known: HorizontalLayout {
+                spacing: 8px; alignment: start;
+                VerticalLayout { alignment: center; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: root.friend-up ? Theme.live : Theme.accent; } }
+                Words { text: root.friend-up ? Tr.friend-is-up : Tr.friend-away; font-size: 17px; font-weight: Theme.w-title; }
+            }
+            Words { text: root.friend-known ? Tr.friend-known-text : Tr.friend-text; }
+            if !root.friend-known: Words { text: Tr.friend-steps; color: Theme.text-soft; }
+            Words { text: root.friend-up && !root.friend-direct ? Tr.friend-by-server : Tr.friend-private; font-size: Theme.t-small; color: Theme.text-soft; }
+            Rectangle { vertical-stretch: 1; }
+            if root.friend-note != "": Rectangle {
+                background: Theme.warning; border-radius: Theme.r-tile;
+                VerticalLayout { padding: 10px; Words { text: root.friend-note; font-size: Theme.t-small; color: Theme.on-warning; } }
+            }
+            if !root.friend-known: MainButton { text: root.me-here ? Tr.friend-invite : Tr.friend-invite-camera; clicked => { root.invite(); } }
+            if !root.friend-known: HorizontalLayout {
+                spacing: 8px;
+                PlainButton { horizontal-stretch: 1; text: Tr.friend-copy; clicked => { root.invite-text(); } }
+                PlainButton { horizontal-stretch: 1; text: Tr.friend-paste; clicked => { root.join(); } }
+            }
+            if root.friend-known: PlainButton { text: Tr.friend-forget; clicked => { root.forget-friend(); } }
+        }
+    }
+
+    // ------------------------------------------------------------ opened with an invitation
+    if root.page == 7: VerticalLayout {
+        padding: Theme.gutter; padding-top: 34px; spacing: 10px;
+        Words { text: Tr.guest; font-size: Theme.t-title; font-weight: Theme.w-title; }
+        Words { text: Tr.guest-text; }
+        Words { text: Tr.friend-private; font-size: Theme.t-small; color: Theme.text-soft; }
+        Rectangle { vertical-stretch: 1; }
+        MainButton { text: Tr.guest-yes; clicked => { root.accept(); } }
+        PlainButton { text: Tr.guest-no; clicked => { root.page = 0; } }
+    }
+
+    // ------------------------------------------------------------ call window
+    if root.page == 3: VerticalLayout {
+        Header { title: Tr.source-title; back => { root.page = 0; } }
+        Flickable {
+            content-height: choices.preferred-height;
+            choices := VerticalLayout {
+                width: 100%; alignment: start; spacing: 6px;
+                padding-left: Theme.gutter; padding-right: Theme.gutter; padding-bottom: Theme.gutter;
+                for w[i] in root.windows: PlainButton { text: w; clicked => { root.pick-window(i); } }
+                if root.windows.length == 0: Words { text: Tr.source-empty; color: Theme.text-soft; }
             }
         }
     }

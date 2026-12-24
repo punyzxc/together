@@ -1,4 +1,4 @@
-//! Settings file per `contracts/settings.md` (schema version 1).
+//! Settings file per `contracts/settings.md` (schema version 2).
 //!
 //! Types mirror `contracts/settings.schema.json` (closed objects, so unknown
 //! fields are rejected). [`Settings::validate`] enforces the value rules the
@@ -16,7 +16,7 @@ use serde_json::Value;
 use crate::hotkey::Hotkey;
 
 /// Current schema version.
-pub const CURRENT_VERSION: u64 = 1;
+pub const CURRENT_VERSION: u64 = 2;
 /// Settings files larger than this are treated as corrupt (the schema caps every list).
 pub const MAX_FILE_BYTES: u64 = 1024 * 1024;
 /// At most this many `settings.corrupt-<n>.json` backups are kept.
@@ -64,6 +64,57 @@ pub struct Tray {
     pub start_minimized: bool,
 }
 
+/// Interface language; `System` follows the Windows display language.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Language {
+    #[default]
+    System,
+    Ru,
+    En,
+}
+
+/// Animation preference; `System` follows the Windows setting.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReduceMotion {
+    #[default]
+    System,
+    On,
+    Off,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ui {
+    pub language: Language,
+    /// Keep the subtitle zone of the screen free of cards.
+    pub subtitle_space: bool,
+    /// All cards share one look.
+    pub same_look: bool,
+    pub reduce_motion: ReduceMotion,
+    /// Restart Discord right after its start so that it keeps drawing behind other windows.
+    /// Only `true` after the user agreed; written only then.
+    #[serde(default, skip_serializing_if = "is_off")]
+    pub keep_call_alive: bool,
+}
+
+fn is_off(v: &bool) -> bool {
+    !*v
+}
+
+impl Default for Ui {
+    fn default() -> Self {
+        Self {
+            language: Language::System,
+            subtitle_space: true,
+            same_look: true,
+            reduce_motion: ReduceMotion::System,
+            keep_call_alive: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Privacy {
@@ -72,6 +123,26 @@ pub struct Privacy {
     pub save_frames: bool,
     /// Always `false`; any other value is rejected by validation.
     pub send_telemetry: bool,
+    /// Capture starts by itself; `true` only after the user agreed once.
+    pub auto_show: bool,
+    /// Keep cards out of screen recordings and screen sharing.
+    pub hide_from_capture: bool,
+    /// Together may open the user's own camera. Only `true` after the user agreed; written
+    /// only then.
+    #[serde(default, skip_serializing_if = "is_off")]
+    pub own_camera: bool,
+    /// Which one; missing: the first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera_id: Option<String>,
+    /// The key of this computer for the connection with the friend, and the public one of the
+    /// friend. Written once the user invited somebody or was invited.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub friend: Option<String>,
+    /// An invitation nobody has used yet: one that was sent, or one from somebody else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invitation: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -208,6 +279,18 @@ pub struct CardPlacement {
     pub locked: bool,
 }
 
+/// Decorations chosen for a card: asset ids, `None` = no decoration.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Decor {
+    // `deserialize_with` makes the key mandatory, as in the schema: a plain
+    // `Option` field may be omitted.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub frame: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub mask: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Card {
@@ -217,6 +300,7 @@ pub struct Card {
     pub visible: bool,
     pub appearance: CardAppearance,
     pub placement: CardPlacement,
+    pub decor: Decor,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -235,6 +319,7 @@ pub struct Settings {
     pub theme: Theme,
     pub autostart: bool,
     pub tray: Tray,
+    pub ui: Ui,
     pub privacy: Privacy,
     pub hotkeys: Hotkeys,
     pub sources: Vec<Source>,
@@ -256,10 +341,18 @@ impl Default for Settings {
                 close_to_tray: true,
                 start_minimized: false,
             },
+            ui: Ui::default(),
             privacy: Privacy {
                 remember_sources: true,
                 save_frames: false,
                 send_telemetry: false,
+                auto_show: false,
+                hide_from_capture: true,
+                own_camera: false,
+                camera_id: None,
+                link_key: None,
+                friend: None,
+                invitation: None,
             },
             hotkeys: Hotkeys {
                 toggle_click_through: "Ctrl+Alt+C".into(),
@@ -322,6 +415,14 @@ fn is_id(s: &str) -> bool {
     (1..=32).contains(&s.len())
         && s.bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+}
+
+/// `^[a-z][a-z0-9-]{0,31}$`
+fn is_decor_id(s: &str) -> bool {
+    s.len() <= 32
+        && s.starts_with(|c: char| c.is_ascii_lowercase())
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 fn all_in(s: &str, max: usize, extra: &str) -> bool {
@@ -469,6 +570,10 @@ impl Settings {
             }
             c.appearance.validate()?;
             c.placement.validate()?;
+            let decor = [&c.decor.frame, &c.decor.mask];
+            if !decor.into_iter().flatten().all(|id| is_decor_id(id)) {
+                return invalid("cards.decor: bad id");
+            }
         }
 
         check_unique("layouts", self.layouts.iter().map(|l| &l.id))?;
@@ -515,8 +620,45 @@ impl Settings {
 /// One forward migration: `vN` to `vN+1`, a pure function on the JSON value.
 pub type Migration = fn(Value) -> Result<Value, SettingsError>;
 
-/// `MIGRATIONS[n - 1]` upgrades version `n` to `n + 1`. Empty while version 1 is current.
-const MIGRATIONS: &[Migration] = &[];
+/// `MIGRATIONS[n - 1]` upgrades version `n` to `n + 1`.
+const MIGRATIONS: &[Migration] = &[v1_to_v2];
+const _: () = assert!(MIGRATIONS.len() as u64 == CURRENT_VERSION - 1);
+
+/// Adds a field that the older version did not have. A file that already
+/// carries it never matched the older (closed) schema, so it is refused rather
+/// than overwritten.
+fn add_field(
+    object: &mut serde_json::Map<String, Value>,
+    key: &str,
+    value: Value,
+) -> Result<(), SettingsError> {
+    match object.insert(key.into(), value) {
+        None => Ok(()),
+        Some(_) => invalid(format!("unknown field: {key}")),
+    }
+}
+
+/// v2 adds `ui`, `privacy.auto_show`, `privacy.hide_from_capture` and
+/// `cards[].decor`, all at their defaults. Wrong shapes are left as they are:
+/// parsing the result rejects them.
+fn v1_to_v2(mut value: Value) -> Result<Value, SettingsError> {
+    let to_value = |e: serde_json::Error| SettingsError::Json(e.to_string());
+    let ui = serde_json::to_value(Ui::default()).map_err(to_value)?;
+    let decor = serde_json::to_value(Decor::default()).map_err(to_value)?;
+    if let Some(root) = value.as_object_mut() {
+        add_field(root, "ui", ui)?;
+    }
+    if let Some(privacy) = value.get_mut("privacy").and_then(Value::as_object_mut) {
+        add_field(privacy, "auto_show", Value::Bool(false))?;
+        add_field(privacy, "hide_from_capture", Value::Bool(true))?;
+    }
+    if let Some(cards) = value.get_mut("cards").and_then(Value::as_array_mut) {
+        for card in cards.iter_mut().filter_map(Value::as_object_mut) {
+            add_field(card, "decor", decor.clone())?;
+        }
+    }
+    Ok(value)
+}
 
 fn version_of(value: &Value) -> Result<u64, SettingsError> {
     match value.get("version").and_then(Value::as_u64) {
@@ -1061,7 +1203,7 @@ mod tests {
         let text = example("invalid/future-version.json");
         fs::write(store.path(), &text).unwrap();
         let out = store.load();
-        assert!(matches!(out.status, LoadStatus::NewerVersion { found: 2 }));
+        assert!(matches!(out.status, LoadStatus::NewerVersion { found: 3 }));
         assert_eq!(out.settings, Settings::default());
         assert!(store.is_read_only());
         assert!(matches!(

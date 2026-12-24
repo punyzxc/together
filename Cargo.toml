@@ -6,6 +6,8 @@ members = [
   "crates/together-overlay",
   "crates/together-detect",
   "crates/together-system",
+  "crates/together-camera",
+  "crates/together-link",
   "tools/capture-bench",
   "app",
 ]
@@ -24,10 +26,15 @@ together-core = { path = "crates/together-core" }
 [profile.release]
 lto = true
 codegen-units = 1
-panic = "abort"
 strip = true
 opt-level = 3
 
 [profile.release-small]
 inherits = "release"
 opt-level = "z"
+
+# Reading pictures is slow without optimization: the tests would take minutes.
+[profile.dev.package.together-detect]
+opt-level = 2
+[profile.dev.package.together-camera]
+opt-level = 2

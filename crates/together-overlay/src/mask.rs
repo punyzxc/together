@@ -1,7 +1,8 @@
 //! Pure shape-mask math, mirroring the signed distance functions of `shader.hlsl`.
 //!
-//! The window procedure uses it so clicks outside the visible shape pass through to whatever
-//! lies beneath the card (`HTTRANSPARENT`). No Win32 types here, so it is unit-testable.
+//! Used for hit-testing and for the window region.
+//! The input window is clipped to it (`SetWindowRgn`), so clicks outside the visible shape reach
+//! whatever lies beneath. No Win32 types here, so it is unit-testable.
 
 use together_core::Shape;
 
@@ -69,27 +70,42 @@ pub(crate) fn contains(shape: Shape, w: i32, h: i32, x: i32, y: i32) -> bool {
     signed_distance(shape, w as f32, h as f32, x as f32 + 0.5, y as f32 + 0.5) <= 0.0
 }
 
-/// Packs a shape for atomic storage shared with the window procedure: (id, radius).
-pub(crate) fn encode(shape: Shape) -> (u32, f32) {
-    match shape {
-        Shape::Rect => (0, 0.0),
-        Shape::Rounded { radius } => (1, radius),
-        Shape::Square => (2, 0.0),
-        Shape::Circle => (3, 0.0),
-        Shape::Oval => (4, 0.0),
-        Shape::Heart => (5, 0.0),
+/// The covered pixels as `(y0, y1, x0, x1)` half-open runs, used to build the window region of
+/// the input window. Rows are sampled two pixels at a time (the window is invisible).
+pub(crate) fn spans(shape: Shape, w: i32, h: i32) -> Vec<(i32, i32, i32, i32)> {
+    if matches!(shape, Shape::Rect | Shape::Square) {
+        return vec![(0, h, 0, w)];
     }
-}
-
-pub(crate) fn decode(id: u32, radius: f32) -> Shape {
-    match id {
-        1 => Shape::Rounded { radius },
-        2 => Shape::Square,
-        3 => Shape::Circle,
-        4 => Shape::Oval,
-        5 => Shape::Heart,
-        _ => Shape::Rect,
+    let mut out = Vec::new();
+    let mut y = 0;
+    while y < h {
+        let y1 = (y + 2).min(h);
+        let row = (y + y1 - 1) / 2;
+        let inside = |x: i32| contains(shape, w, h, x, row);
+        // Coarse scan, then refine every transition to the pixel.
+        let (mut start, mut prev_x, mut prev) = (None, -1, false);
+        let mut x = 0;
+        loop {
+            let cur = x < w && inside(x);
+            if cur != prev {
+                let mut edge = prev_x + 1;
+                while edge < x.min(w) && inside(edge) == prev {
+                    edge += 1;
+                }
+                match start.take() {
+                    Some(s) => out.push((y, y1, s, edge)),
+                    None => start = Some(edge),
+                }
+            }
+            if x >= w {
+                break;
+            }
+            (prev_x, prev) = (x, cur);
+            x = (x + 4).min(w);
+        }
+        y = y1;
     }
+    out
 }
 
 #[cfg(test)]
@@ -180,17 +196,24 @@ mod tests {
     }
 
     #[test]
-    fn encode_round_trips() {
-        for s in [
-            Shape::Rect,
-            Shape::Rounded { radius: 12.5 },
-            Shape::Square,
-            Shape::Circle,
-            Shape::Oval,
-            Shape::Heart,
-        ] {
-            let (id, r) = encode(s);
-            assert_eq!(decode(id, r), s);
+    fn spans_cover_the_shape_and_nothing_else() {
+        for shape in [Shape::Circle, Shape::Heart, Shape::Rounded { radius: 30.0 }] {
+            let spans = spans(shape, 201, 151);
+            let hit = |x: i32, y: i32| {
+                spans
+                    .iter()
+                    .any(|&(y0, y1, x0, x1)| y >= y0 && y < y1 && x >= x0 && x < x1)
+            };
+            let mut wrong = 0;
+            for y in 0..151 {
+                for x in 0..201 {
+                    wrong += usize::from(hit(x, y) != contains(shape, 201, 151, x, y));
+                }
+            }
+            // Only the two-row sampling differs: at most about a pixel along the outline.
+            assert!(wrong < 500, "{shape:?}: {wrong}");
+            assert!(!hit(1, 1), "{shape:?}");
+            assert!(hit(100, 75), "{shape:?}");
         }
     }
 }

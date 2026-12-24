@@ -164,6 +164,7 @@ fn red_frame(device: &ID3D11Device, generation: u64) -> FrameInput {
         texture_size: ContentSize::new(64, 64),
         content_size: ContentSize::new(64, 64),
         generation,
+        at: std::time::Instant::now(),
     }
 }
 

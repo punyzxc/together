@@ -4,13 +4,37 @@
 //! finds rectangle borders, checks them against motion and neighbours and
 //! returns normalized regions marked `Propose` or `Manual`. There is no
 //! identity recognition, no OCR and no file or network I/O of any kind.
+//!
+//! [`find_tiles`] finds camera tiles in a single frame; [`Detector`] is the
+//! older motion based proposal. [`FaceFinder`] and [`FaceTracker`] locate and
+//! smooth faces inside a tile. [`CameraFinder`] puts it together:
+//! it looks for people first and for rectangles second. [`PictureFinder`] finds one person filling the
+//! call area, [`tile_at`] tells whether a known tile is still there.
 
-#![forbid(unsafe_code)]
+// `unsafe` is denied everywhere except the SIMD kernels in `yunet` and `mesh`.
+#![deny(unsafe_code)]
 
+mod camera;
 mod candidates;
+mod face;
 mod geom;
+#[allow(unsafe_code)] // the SIMD loops in `mesh::kernels`
+mod mesh;
+mod picture;
 mod prep;
 mod scoring;
+mod tiles;
+// Vendored code: kept close to upstream, so its style is not linted or formatted.
+#[rustfmt::skip]
+#[allow(unsafe_code, dead_code, clippy::all)]
+mod yunet;
+
+pub use camera::{Camera, CameraFinder, Cameras};
+pub use face::{Face, FaceBox, FaceFinder, FaceTracker, Point};
+pub use mesh::{Fit, Head, HeadTracker, MeshNet, Turn, EXPRESSIONS, POINTS, SIDE};
+pub use picture::PictureFinder;
+pub use tiles::{find_tiles, tile_at, Tile};
+pub use together_core::RegionRect;
 
 use std::collections::VecDeque;
 

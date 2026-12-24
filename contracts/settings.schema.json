@@ -64,6 +64,28 @@
       "required": ["x", "y", "width", "height", "monitor", "window_opacity", "click_through", "z_order", "locked"],
       "additionalProperties": false
     },
+    "decorId": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$"},
+    "Decor": {
+      "type": "object",
+      "properties": {
+        "frame": {"oneOf": [{"const": null}, {"$ref": "#/$defs/decorId"}]},
+        "mask": {"oneOf": [{"const": null}, {"$ref": "#/$defs/decorId"}]}
+      },
+      "required": ["frame", "mask"],
+      "additionalProperties": false
+    },
+    "Ui": {
+      "type": "object",
+      "properties": {
+        "language": {"enum": ["system", "ru", "en"]},
+        "subtitle_space": {"type": "boolean"},
+        "same_look": {"type": "boolean"},
+        "reduce_motion": {"enum": ["system", "on", "off"]},
+        "keep_call_alive": {"type": "boolean"}
+      },
+      "required": ["language", "subtitle_space", "same_look", "reduce_motion"],
+      "additionalProperties": false
+    },
     "Card": {
       "type": "object",
       "properties": {
@@ -72,9 +94,10 @@
         "label": {"type": "string", "maxLength": 64},
         "visible": {"type": "boolean"},
         "appearance": {"$ref": "appearance.schema.json#/$defs/CardAppearance"},
-        "placement": {"$ref": "#/$defs/CardPlacement"}
+        "placement": {"$ref": "#/$defs/CardPlacement"},
+        "decor": {"$ref": "#/$defs/Decor"}
       },
-      "required": ["id", "region_id", "label", "visible", "appearance", "placement"],
+      "required": ["id", "region_id", "label", "visible", "appearance", "placement", "decor"],
       "additionalProperties": false
     },
     "Layout": {
@@ -112,19 +135,27 @@
       "properties": {
         "remember_sources": {"type": "boolean"},
         "save_frames": {"const": false},
-        "send_telemetry": {"const": false}
+        "send_telemetry": {"const": false},
+        "auto_show": {"type": "boolean"},
+        "hide_from_capture": {"type": "boolean"},
+        "own_camera": {"type": "boolean"},
+        "camera_id": {"type": "string", "maxLength": 1024},
+        "link_key": {"type": "string", "pattern": "^[a-z2-7]{52}$"},
+        "friend": {"type": "string", "pattern": "^[a-z2-7]{52}$"},
+        "invitation": {"type": "string", "pattern": "^together-[a-z2-7]{68}$"}
       },
-      "required": ["remember_sources", "save_frames", "send_telemetry"],
+      "required": ["remember_sources", "save_frames", "send_telemetry", "auto_show", "hide_from_capture"],
       "additionalProperties": false
     }
   },
   "type": "object",
   "properties": {
-    "version": {"const": 1},
+    "version": {"const": 2},
     "performance_mode": {"enum": ["eco", "balanced", "quality"]},
     "theme": {"enum": ["system", "light", "dark"]},
     "autostart": {"type": "boolean"},
     "tray": {"$ref": "#/$defs/Tray"},
+    "ui": {"$ref": "#/$defs/Ui"},
     "privacy": {"$ref": "#/$defs/Privacy"},
     "hotkeys": {"$ref": "#/$defs/Hotkeys"},
     "sources": {"type": "array", "items": {"$ref": "#/$defs/Source"}, "maxItems": 32},
@@ -132,6 +163,6 @@
     "cards": {"type": "array", "items": {"$ref": "#/$defs/Card"}, "maxItems": 64},
     "layouts": {"type": "array", "items": {"$ref": "#/$defs/Layout"}, "maxItems": 64}
   },
-  "required": ["version", "performance_mode", "theme", "autostart", "tray", "privacy", "hotkeys", "sources", "regions", "cards", "layouts"],
+  "required": ["version", "performance_mode", "theme", "autostart", "tray", "ui", "privacy", "hotkeys", "sources", "regions", "cards", "layouts"],
   "additionalProperties": false
 }

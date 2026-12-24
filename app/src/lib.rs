@@ -1,14 +1,19 @@
-//! Together main window: pick a call window, mark participant regions, show floating cards.
+//! Together: shows the cameras of a running call as cards on top of everything.
 //!
-//! The library holds everything testable (i18n, region maths, engine); `main.rs` only starts
-//! [`app::run`].
+//! [`pilot`] does the work on its own thread; [`app`] is the window, tray and settings around it.
 
 pub mod app;
-pub mod engine;
-pub mod exit_hotkey;
+pub mod awake;
+pub mod camera;
+pub mod cover;
+pub mod decor;
 pub mod i18n;
-pub mod placement;
-pub mod regions;
-pub mod still;
+pub mod invitation;
+pub mod light;
+pub mod pace;
+pub mod people;
+pub mod pilot;
+pub mod spots;
+pub mod store;
 
 slint::include_modules!();

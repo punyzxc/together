@@ -1,0 +1,32 @@
+[package]
+name = "together-camera"
+description = "The camera called Together: a DirectShow source that other programs can choose, and the hand-over of its pictures."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# The library with the filter is loaded by the program that uses the camera; the app links the rest.
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# The `implement` macro of `windows` needs it by name.
+[dependencies]
+windows-core = "0.62"
+
+[dependencies.windows]
+workspace = true
+features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_Media_DirectShow",
+  "Win32_Media_KernelStreaming",
+  "Win32_Media_MediaFoundation",
+  "Win32_Security",
+  "Win32_System_Com",
+  "Win32_System_Memory",
+  "Win32_System_Registry",
+  "Win32_System_SystemInformation",
+  "Win32_System_Variant",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_Ole",
+]
