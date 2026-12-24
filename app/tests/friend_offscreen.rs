@@ -31,6 +31,7 @@ fn side(key: Key, friend: Option<Friend>, net: &MemoryLookup, tile_of: usize) ->
     let world = World {
         finder: Box::new(Vec::new),
         screens: Box::new(Vec::new),
+        taken: Box::new(|| false),
         sleeps: Box::new(|_| false),
         wake: Box::new(|_, _| false),
         camera: Box::new(move |gpu, _, _| {

@@ -13,6 +13,7 @@ pub use friend::{Dress, LinkPrefs, FRIEND};
 pub use own::ME;
 
 use crate::awake;
+use crate::climb::{self, Climb};
 use crate::cover::{self, FrontWatcher};
 use crate::light::LightMeter;
 use crate::pace::{shrink, Next, Pace, GLANCE};
@@ -197,6 +198,8 @@ pub enum Update {
     Own(Option<WebcamFault>),
     /// About the friend.
     Link(News),
+    /// An application has the screen for itself and may hide the cards.
+    Taken,
 }
 
 pub type Sink = Box<dyn Fn(Update) + Send>;
@@ -212,6 +215,8 @@ pub struct World {
     pub finder: Finder,
     /// The monitors.
     pub screens: Box<dyn Fn() -> Vec<RECT> + Send>,
+    /// Does an application have the screen for itself?
+    pub taken: Box<dyn Fn() -> bool + Send>,
     /// Does this window stop drawing when it is covered?
     pub sleeps: Box<dyn Fn(isize) -> bool + Send>,
     /// Restarts the application of this window so that it stays awake. The flag says whether
@@ -230,6 +235,7 @@ impl World {
         World {
             finder: Box::new(enumerate),
             screens: Box::new(cover::screens),
+            taken: Box::new(climb::screen_taken),
             sleeps: Box::new(awake::sleeps),
             wake: Box::new(awake::wake),
             camera: Box::new(Webcam::start),
@@ -267,6 +273,7 @@ impl Pilot {
         let world = World {
             finder,
             screens: Box::new(move || vec![everywhere]),
+            taken: Box::new(|| false),
             sleeps: Box::new(|_| false),
             wake: Box::new(|_, _| false),
             camera: Box::new(Webcam::start),
@@ -439,6 +446,10 @@ struct Worker {
     /// A new call window appeared while the old one was minimized.
     popped_out: bool,
     front: Option<FrontWatcher>,
+    /// Goes back in front of windows that fill the screen.
+    climb: Climb,
+    /// The user was told that an application has the screen for itself.
+    told_taken: bool,
     /// The call window is behind other windows and paused.
     covered: bool,
     /// The call window stops drawing once it is covered.
@@ -508,6 +519,8 @@ impl Worker {
             tried: Vec::new(),
             popped_out: false,
             front: None,
+            climb: Climb::default(),
+            told_taken: false,
             covered: false,
             sleepy: false,
             woken: None,
@@ -527,6 +540,7 @@ impl Worker {
         w.picked = self.picked;
         w.fixed = self.fixed;
         w.woken = self.woken;
+        w.told_taken = self.told_taken;
         w.on = self.on;
         w.search = self.search;
         if w.on {
@@ -543,7 +557,7 @@ impl Worker {
 
     fn run(&mut self, rx: &Receiver<Cmd>) {
         loop {
-            let due = [self.look_at, self.face_at, self.own_at];
+            let due = [self.look_at, self.face_at, self.own_at, self.climb.at()];
             let due = due.into_iter().flatten().min();
             let cmd = match due {
                 Some(at) => rx.recv_timeout(at.saturating_duration_since(Instant::now())),
@@ -561,6 +575,10 @@ impl Worker {
                 if self.buddy.known() {
                     self.own_at.get_or_insert(now + own::ASK);
                 }
+            }
+            if self.climb.at().is_some_and(|t| t <= now) {
+                self.climb.looked(now);
+                self.rise();
             }
             if self.look_at.is_some_and(|t| t <= now) {
                 self.look_at = None;
@@ -621,6 +639,7 @@ impl Worker {
                 self.rest();
                 self.watcher = None;
                 self.front = None;
+                self.climb.stop();
                 self.look_at = None;
                 self.set_state(State::Off);
             }
@@ -659,7 +678,8 @@ impl Worker {
             // The capture of a closed window reports `Lost` itself.
             Cmd::Source(SourceEvent::Removed(_)) => {}
             // Something may cover the call window now, or no longer.
-            Cmd::Front(_) => {
+            Cmd::Front(hwnd) => {
+                self.climb.begin(hwnd, Instant::now());
                 if self.call.is_some() {
                     self.look_in(COVER_SOON);
                 }
@@ -700,6 +720,28 @@ impl Worker {
                 let _ = tx.send(Cmd::Front(hwnd));
             }
         }));
+    }
+
+    /// Puts the cards back in front of a window that fills the screen, without taking the focus.
+    fn rise(&mut self) {
+        let all = || {
+            let own = self.own.card().into_iter();
+            self.cards.values().chain(own).chain(self.buddy.card())
+        };
+        if all().next().is_none() {
+            return self.climb.stop();
+        }
+        let screens = (self.world.screens)();
+        let under = |c: &Card| cover::under_full_screen(c.handle.hwnd().0 as isize, &screens);
+        if all().any(under) && self.climb.may_rise() {
+            for c in all() {
+                let _ = c.handle.reassert_topmost();
+            }
+        }
+        if !self.told_taken && (self.world.taken)() {
+            self.told_taken = true;
+            (self.sink)(Update::Taken);
+        }
     }
 
     /// The user asked for it: Discord ends and starts again, the call has to be joined again.
