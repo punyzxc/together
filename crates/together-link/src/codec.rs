@@ -472,17 +472,27 @@ impl Decoder {
 
     fn picture(&self, s: &IMFSample) -> Result<Picture> {
         // SAFETY: queries on live interfaces.
-        let (size, stride) = unsafe {
+        let (size, stride, part) = unsafe {
             let t = self.coder.mft.GetOutputCurrentType(0)?;
             let size = t.GetUINT64(&MF_MT_FRAME_SIZE)?;
-            (size, t.GetUINT32(&MF_MT_DEFAULT_STRIDE).unwrap_or(0))
+            let mut part = [0u8; 16];
+            let known = t.GetBlob(&MF_MT_MINIMUM_DISPLAY_APERTURE, &mut part, None);
+            let stride = t.GetUINT32(&MF_MT_DEFAULT_STRIDE).unwrap_or(0);
+            (size, stride, known.ok().map(|()| part))
         };
-        let (width, height) = ((size >> 32) as usize, size as u32 as usize);
+        let (mut width, mut height) = ((size >> 32) as usize, size as u32 as usize);
         let stride = (stride as i32).unsigned_abs().max(width as u32) as usize;
+        // Coded are blocks of sixteen lines; this part of them is the picture. An `MFVideoArea`:
+        // two offsets of four bytes, then width and height. Ours begins at the corner.
+        if let Some([0, 0, 0, 0, 0, 0, 0, 0, a, b, c, d, e, f, g, h]) = part {
+            let (w, l) = ([a, b, c, d], [e, f, g, h]);
+            width = width.min(u32::from_le_bytes(w) as usize);
+            height = height.min(u32::from_le_bytes(l) as usize);
+        }
         let all = bytes(s)?;
         // Coders round the height up to sixteen lines.
         let lines = all.len() * 2 / 3 / stride;
-        if width == 0 || lines < height {
+        if width == 0 || height == 0 || lines < height {
             return Err(E_FAIL.into());
         }
         let mut nv12 = Vec::with_capacity(width * height * 3 / 2);
@@ -595,6 +605,25 @@ mod tests {
         }
         eprintln!("kbit/s {sizes:?}, graphics card {}", e.hardware());
         assert!(sizes[1] < 800 && sizes[2] > sizes[1] * 2, "{sizes:?}");
+    }
+
+    #[test]
+    fn the_size_may_change_on_the_way() {
+        let mut d = Decoder::new().expect("a decoder");
+        for (w, h) in [(1280, 720), (640, 360), (1280, 720)] {
+            let mut e = Encoder::new((w, h), 30, 400_000).expect("an encoder");
+            let mut p = vec![90; nv12_size(w, h)];
+            p[..(w * h / 2) as usize].fill(180); // the upper half is light
+            let mut last = None;
+            for n in 0..10 {
+                for packet in e.encode(&p, n == 0).expect("a packet") {
+                    last = d.decode(&packet.data).expect("a picture").pop().or(last);
+                }
+            }
+            let last = last.expect("a picture of the new size");
+            assert_eq!((last.width, last.height), (w, h));
+            assert!(loss(&p, &last.nv12) > 30.0, "{w} x {h}");
+        }
     }
 
     #[test]
