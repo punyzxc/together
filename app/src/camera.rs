@@ -7,7 +7,7 @@ use together_camera::install;
 
 static LIBRARY: &[u8] = include_bytes!(env!("TOGETHER_CAMERA_LIBRARY"));
 
-fn folder() -> io::Result<PathBuf> {
+pub(crate) fn folder() -> io::Result<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA").ok_or(io::ErrorKind::NotFound)?;
     Ok(PathBuf::from(base).join("Together"))
 }

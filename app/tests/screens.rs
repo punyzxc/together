@@ -113,9 +113,11 @@ fn every_state_renders_in_both_languages_and_themes() {
             shot(&ui, &format!("{l}-{t}-wake"), 1.0);
             ui.set_page(1);
             shot(&ui, &format!("{l}-{t}-settings"), 1.0);
+            ui.set_page(7);
+            shot(&ui, &format!("{l}-{t}-guest"), 1.0);
             ui.set_page(6);
             shot(&ui, &format!("{l}-{t}-friend"), 1.0);
-            ui.set_friend_note(i18n::text(lang, "friend-copied").into());
+            ui.set_friend_note(i18n::text(lang, "friend-file").into());
             shot(&ui, &format!("{l}-{t}-friend-invited"), 1.0);
             ui.set_friend_note("".into());
             ui.set_friend_known(true);

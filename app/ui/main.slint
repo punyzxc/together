@@ -128,6 +128,8 @@ export component MainWindow inherits Window {
     in property <bool> friend-known;
     in property <bool> friend-up;
     in property <bool> friend-direct: true;
+    callback invite-text();
+    callback accept();
     in property <string> friend-note;
     in property <bool> me-here;              // the own card is on the screen
     in property <bool> only-me;              // the own card is the only one: no call is needed
@@ -212,8 +214,10 @@ export component MainWindow inherits Window {
                 background: Theme.warning; border-radius: Theme.r-tile;
                 VerticalLayout { padding: 10px; Words { text: root.own-note; font-size: Theme.t-small; color: Theme.on-warning; } }
             }
-            if !(root.status == Status.frozen && root.sleepy): MainButton { text: Tr.own-now; clicked => { root.own-now(); } }
-            if root.status == Status.idle || root.own: PlainButton { text: root.friend-known ? Tr.friend : Tr.friend-invite; clicked => { root.page = 6; } }
+            if root.friend-known && !(root.status == Status.frozen && root.sleepy): MainButton { text: Tr.own-now; clicked => { root.own-now(); } }
+            if root.friend-known && (root.status == Status.idle || root.own): PlainButton { text: Tr.friend; clicked => { root.page = 6; } }
+            if !root.friend-known && !(root.status == Status.frozen && root.sleepy): MainButton { text: Tr.friend-invite-camera; clicked => { root.invite(); } }
+            if !root.friend-known: PlainButton { text: Tr.own-now; clicked => { root.own-now(); } }
             if root.status == Status.idle && !root.own: PlainButton { text: Tr.show; clicked => { root.main-action(); } }
             if root.status != Status.idle: PlainButton { text: Tr.cancel; clicked => { root.cancel(); } }
         }
@@ -280,7 +284,7 @@ export component MainWindow inherits Window {
         Rectangle { vertical-stretch: 1; }
         HorizontalLayout {
             spacing: 8px;
-            if root.only-me && root.me-here: PlainButton { horizontal-stretch: 1; height: 46px; text: root.friend-known ? Tr.friend : Tr.friend-invite; clicked => { root.page = 6; } }
+            if root.only-me && root.me-here: PlainButton { horizontal-stretch: 1; height: 46px; text: root.friend-known ? Tr.friend : Tr.friend-invite; clicked => { if (root.friend-known) { root.page = 6; } else { root.invite(); } } }
             if !root.me-here && root.own-note == "": MainButton { horizontal-stretch: 1; text: Tr.own-short; clicked => { root.own-now(); } }
             PlainButton { horizontal-stretch: 1; height: 46px; text: Tr.hide; clicked => { root.cancel(); } }
         }
@@ -414,10 +418,25 @@ export component MainWindow inherits Window {
                 background: Theme.warning; border-radius: Theme.r-tile;
                 VerticalLayout { padding: 10px; Words { text: root.friend-note; font-size: Theme.t-small; color: Theme.on-warning; } }
             }
-            if !root.friend-known: MainButton { text: Tr.friend-copy; clicked => { root.invite(); } }
-            if !root.friend-known: PlainButton { text: Tr.friend-paste; clicked => { root.join(); } }
+            if !root.friend-known: MainButton { text: root.me-here ? Tr.friend-invite : Tr.friend-invite-camera; clicked => { root.invite(); } }
+            if !root.friend-known: HorizontalLayout {
+                spacing: 8px;
+                PlainButton { horizontal-stretch: 1; text: Tr.friend-copy; clicked => { root.invite-text(); } }
+                PlainButton { horizontal-stretch: 1; text: Tr.friend-paste; clicked => { root.join(); } }
+            }
             if root.friend-known: PlainButton { text: Tr.friend-forget; clicked => { root.forget-friend(); } }
         }
+    }
+
+    // ------------------------------------------------------------ opened with an invitation
+    if root.page == 7: VerticalLayout {
+        padding: Theme.gutter; padding-top: 34px; spacing: 10px;
+        Words { text: Tr.guest; font-size: Theme.t-title; font-weight: Theme.w-title; }
+        Words { text: Tr.guest-text; }
+        Words { text: Tr.friend-private; font-size: Theme.t-small; color: Theme.text-soft; }
+        Rectangle { vertical-stretch: 1; }
+        MainButton { text: Tr.guest-yes; clicked => { root.accept(); } }
+        PlainButton { text: Tr.guest-no; clicked => { root.page = 0; } }
     }
 
     // ------------------------------------------------------------ call window

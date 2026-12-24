@@ -141,7 +141,8 @@
         "own_camera": {"type": "boolean"},
         "camera_id": {"type": "string", "maxLength": 1024},
         "link_key": {"type": "string", "pattern": "^[a-z2-7]{52}$"},
-        "friend": {"type": "string", "pattern": "^[a-z2-7]{52}$"}
+        "friend": {"type": "string", "pattern": "^[a-z2-7]{52}$"},
+        "invitation": {"type": "string", "pattern": "^together-[a-z2-7]{68}$"}
       },
       "required": ["remember_sources", "save_frames", "send_telemetry", "auto_show", "hide_from_capture"],
       "additionalProperties": false

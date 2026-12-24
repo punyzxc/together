@@ -8,6 +8,7 @@ pub mod camera;
 pub mod cover;
 pub mod decor;
 pub mod i18n;
+pub mod invitation;
 pub mod light;
 pub mod pace;
 pub mod people;

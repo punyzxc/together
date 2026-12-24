@@ -46,7 +46,11 @@ fn side(key: Key, friend: Option<Friend>, net: &MemoryLookup, tile_of: usize) ->
     outfits[ME].mask = Wardrobe::default().mask(1);
     let prefs = Prefs {
         own: Some(OwnCamera::default()),
-        link: Some(LinkPrefs { key, friend }),
+        link: Some(LinkPrefs {
+            key,
+            friend,
+            invitation: None,
+        }),
         dress: Dress { frame: 0, mask: 1 },
         fps: 30,
         look: CardLook {

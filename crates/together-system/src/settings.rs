@@ -140,6 +140,9 @@ pub struct Privacy {
     pub link_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub friend: Option<String>,
+    /// An invitation nobody has used yet: one that was sent, or one from somebody else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invitation: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -349,6 +352,7 @@ impl Default for Settings {
                 camera_id: None,
                 link_key: None,
                 friend: None,
+                invitation: None,
             },
             hotkeys: Hotkeys {
                 toggle_click_through: "Ctrl+Alt+C".into(),

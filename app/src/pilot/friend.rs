@@ -28,6 +28,8 @@ const GONE: Duration = Duration::from_secs(4);
 pub struct LinkPrefs {
     pub key: Key,
     pub friend: Option<Friend>,
+    /// An invitation that is still open, sent or received.
+    pub invitation: Option<String>,
 }
 
 /// Decoration and mask as numbers of the wardrobe, `0` for none.
@@ -136,7 +138,7 @@ impl Worker {
             n => drop(lock(&tx).send(Cmd::Link(n))),
         });
         let reach = self.world.reach.clone();
-        self.buddy.link = Link::start(p.key, p.friend, reach, hear);
+        self.buddy.link = Link::start(p.key, p.friend, p.invitation.as_deref(), reach, hear);
     }
 
     pub(super) fn friend_do(&mut self, what: impl FnOnce(&Link)) {
@@ -163,7 +165,8 @@ impl Worker {
                 }
                 self.prefs.link = self.buddy.prefs.clone();
             }
-            News::Way { .. } | News::Invite(_) | News::NotMet | News::Frame(_) => {}
+            News::Way { .. } | News::Invite(_) | News::NotMet | News::NotThere | News::Frame(_) => {
+            }
         }
         (self.sink)(Update::Link(n));
     }

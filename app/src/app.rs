@@ -7,6 +7,7 @@ use crate::awake;
 use crate::camera;
 use crate::decor::{self, Wardrobe, FRAMES, MASKS};
 use crate::i18n::{self, Lang};
+use crate::invitation;
 use crate::pilot::{
     Cmd, Dress, LinkPrefs, Outfit, OwnCamera, Pilot, Prefs, State, Update, FRIEND, ME,
 };
@@ -23,6 +24,7 @@ use together_core::{Border, RegionRect, Shape};
 use together_link::{Friend, Key, Link, News};
 use together_overlay::{CardBounds, CardLook};
 use together_system::autostart::{Autostart, RegistryAutostart};
+use together_system::instance::{self, InstanceNames};
 use together_system::settings::{
     Decor, Language, PerformanceMode, ReduceMotion, Settings, SettingsStore, Shape as SavedShape,
     Theme as ThemeMode,
@@ -67,6 +69,10 @@ struct App {
     cameras: Vec<WebcamInfo>,
     /// The user asked for a code or has one: the link runs although there is no friend yet.
     inviting: bool,
+    /// The new invitation goes out as a file, not as text.
+    as_file: bool,
+    /// The invitation this program was opened with, until the user says yes.
+    received: Option<String>,
     marks: Vec<RegionRect>,
     /// "Not now" was the answer to restarting Discord.
     later: bool,
@@ -259,11 +265,15 @@ impl App {
     fn link(&self) -> Option<LinkPrefs> {
         let p = &self.settings.privacy;
         let friend = p.friend.as_deref().and_then(Friend::from_text);
-        if friend.is_none() && !self.inviting {
+        if friend.is_none() && p.invitation.is_none() && !self.inviting {
             return None;
         }
         let key = p.link_key.as_deref().and_then(Key::from_text)?;
-        Some(LinkPrefs { key, friend })
+        Some(LinkPrefs {
+            key,
+            friend,
+            invitation: p.invitation.clone(),
+        })
     }
 
     fn push(&mut self, ui: &MainWindow) {
@@ -487,20 +497,72 @@ impl App {
         self.changed(ui);
     }
 
-    fn invite(&mut self, ui: &MainWindow) {
+    /// `as_file`: the program with the invitation in it, else only the text.
+    fn invite(&mut self, ui: &MainWindow, as_file: bool) {
+        self.as_file = as_file;
+        ui.set_page(6);
         self.start_link(ui);
         self.pilot.send(Cmd::Invite);
+        self.own_now(ui);
     }
 
     fn join(&mut self, ui: &MainWindow) {
         let text = arboard::Clipboard::new().and_then(|mut c| c.get_text());
-        match text.ok().filter(|t| Link::is_code(t)) {
-            Some(code) => {
-                self.start_link(ui);
-                self.friend_note(ui, "friend-joining");
-                self.pilot.send(Cmd::Join(code));
-            }
+        match text.ok().and_then(|t| Link::code_in(&t)) {
+            Some((code, _)) => self.join_with(ui, code),
             None => self.friend_note(ui, "friend-no-code"),
+        }
+    }
+
+    fn join_with(&mut self, ui: &MainWindow, code: String) {
+        ui.set_page(6);
+        self.friend_note(ui, "friend-joining");
+        self.settings.privacy.invitation = Some(code.clone());
+        self.start_link(ui);
+        // For a link that ran already.
+        self.pilot.send(Cmd::Join(code));
+        self.own_now(ui);
+    }
+
+    /// Opened with an invitation in the name of the file: asks, unless it was accepted before.
+    fn welcome(&mut self, ui: &MainWindow) {
+        let Some((code, from)) = invitation::received() else {
+            return;
+        };
+        let p = &self.settings.privacy;
+        let me = p.link_key.as_deref().and_then(Key::from_text);
+        let known = p.friend.as_deref().and_then(Friend::from_text) == Some(from);
+        let mine = me.is_some_and(|k| k.friend() == from);
+        if !known && !mine && p.invitation.as_ref() != Some(&code) {
+            self.received = Some(code);
+            ui.set_page(7);
+        }
+    }
+
+    /// The camera of the user goes on now; the button says so.
+    fn own_now(&mut self, ui: &MainWindow) {
+        self.switch_own(ui, true);
+        if self.settings.privacy.own_camera {
+            self.push(ui);
+            self.pilot.send(Cmd::Me);
+        }
+    }
+
+    fn copy_invitation(&self, code: String) -> &'static str {
+        let done = if self.as_file {
+            // A large program takes a moment to copy; the user waits for exactly this.
+            invitation::make(&code).is_ok_and(|file| {
+                let board = arboard::Clipboard::new();
+                board.and_then(|mut c| c.set().file_list(&[file])).is_ok()
+            })
+        } else {
+            let board = arboard::Clipboard::new();
+            board.and_then(|mut c| c.set_text(code)).is_ok()
+        };
+        match (done, self.as_file) {
+            (false, _) => "friend-not-copied",
+            (true, true) => "friend-file",
+            (true, false) => "friend-copied",
         }
     }
 
@@ -508,6 +570,8 @@ impl App {
         self.pilot.send(Cmd::Forget);
         self.inviting = false;
         self.settings.privacy.friend = None;
+        self.settings.privacy.invitation = None;
+        invitation::sweep();
         ui.set_friend_known(false);
         ui.set_friend_up(false);
         ui.set_friend_note("".into());
@@ -517,22 +581,26 @@ impl App {
     fn on_link(&mut self, ui: &MainWindow, n: News) {
         match n {
             News::Invite(code) => {
-                let copied = arboard::Clipboard::new().and_then(|mut c| c.set_text(code));
-                let key = if copied.is_ok() {
-                    "friend-copied"
-                } else {
-                    "friend-not-copied"
-                };
+                self.settings.privacy.invitation = Some(code.clone());
+                self.save_soon();
+                let key = self.copy_invitation(code);
                 self.friend_note(ui, key);
             }
             News::Met(f) => {
                 self.settings.privacy.friend = Some(f.to_text());
+                self.settings.privacy.invitation = None;
                 self.inviting = false;
+                invitation::sweep();
                 ui.set_friend_known(true);
                 ui.set_friend_note("".into());
                 self.changed(ui);
             }
-            News::NotMet => self.friend_note(ui, "friend-not-met"),
+            News::NotMet => {
+                self.settings.privacy.invitation = None;
+                self.save_soon();
+                self.friend_note(ui, "friend-not-met");
+            }
+            News::NotThere => self.friend_note(ui, "friend-not-there"),
             News::Up { .. } => {
                 ui.set_friend_up(true);
                 ui.set_friend_direct(true);
@@ -641,7 +709,7 @@ impl App {
                     self.pilot.send(Cmd::Stop);
                 }
             }
-            SystemEvent::Tray(TrayAction::Exit) => {
+            SystemEvent::Tray(TrayAction::Exit) | SystemEvent::LeaveRequested => {
                 self.save();
                 let _ = slint::quit_event_loop();
             }
@@ -825,6 +893,14 @@ impl Front for slint::Window {
 
 /// Runs the program until the user quits.
 pub fn run() -> Result<(), slint::PlatformError> {
+    // Two of them would fight for the camera and the friend. Without an answer from Windows it
+    // is better to start than not to.
+    let me = std::env::current_exe().unwrap_or_default();
+    let _only = match instance::claim(&InstanceNames::default(), &me) {
+        Ok(None) => return Ok(()),
+        Ok(guard) => guard,
+        Err(_) => None,
+    };
     let ui = MainWindow::new()?;
     let mut store = SettingsStore::default_location().ok();
     let mut settings = store
@@ -909,6 +985,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
         lang: Lang::Ru,
         cameras: Vec::new(),
         inviting: false,
+        as_file: false,
+        received: None,
         windows: Vec::new(),
         marks,
         later: false,
@@ -935,6 +1013,10 @@ pub fn run() -> Result<(), slint::PlatformError> {
         app.push(&ui);
         app.pilot.send(Cmd::Watch);
     }
+    if app.settings.privacy.friend.is_some() || app.settings.privacy.invitation.is_some() {
+        app.push(&ui); // the link waits for the friend from the start
+    }
+    app.welcome(&ui);
     APP.with(|a| *a.borrow_mut() = Some(app));
     connect(&ui);
     ui.window().on_close_requested(move || {
@@ -1088,7 +1170,17 @@ fn connect(ui: &MainWindow) {
         });
     });
     ui.on_invite(|| {
-        with(|a, ui| a.invite(ui));
+        with(|a, ui| a.invite(ui, true));
+    });
+    ui.on_invite_text(|| {
+        with(|a, ui| a.invite(ui, false));
+    });
+    ui.on_accept(|| {
+        with(|a, ui| {
+            if let Some(code) = a.received.take() {
+                a.join_with(ui, code);
+            }
+        });
     });
     ui.on_join(|| {
         with(|a, ui| a.join(ui));
@@ -1103,13 +1195,7 @@ fn connect(ui: &MainWindow) {
         with(|a, ui| a.switch_own(ui, on));
     });
     ui.on_own_now(|| {
-        with(|a, ui| {
-            a.switch_own(ui, true);
-            if a.settings.privacy.own_camera {
-                a.push(ui);
-                a.pilot.send(Cmd::Me);
-            }
-        });
+        with(|a, ui| a.own_now(ui));
     });
     ui.on_pick_camera(|i| {
         with(|a, ui| {

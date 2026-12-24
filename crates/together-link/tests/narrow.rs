@@ -72,7 +72,10 @@ fn pictures_stay_fresh_on_a_narrow_line() {
         let (tx, rx) = channel();
         let hear = Arc::new(move |n| drop(tx.send((n, Instant::now()))));
         let reach = Reach::Behind(proxy(bits));
-        (Link::start(k.clone(), Some(f), reach, hear).unwrap(), rx)
+        (
+            Link::start(k.clone(), Some(f), None, reach, hear).unwrap(),
+            rx,
+        )
     };
     let (a, news_a) = side(&ka, kb.friend(), narrow.clone());
     let (_b, news) = side(&kb, ka.friend(), Arc::new(AtomicU32::new(wide)));

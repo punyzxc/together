@@ -36,7 +36,7 @@ use crate::hotkey::{
     action_for_id, exit_unavailable, fallback_after_failed_registration, id_for_action,
     plan_registration, Hotkey,
 };
-use crate::instance::{activate_message, wide, InstanceNames};
+use crate::instance::{activate_message, leave_message, wide, InstanceNames};
 use crate::settings::Hotkeys;
 
 const WM_COMMANDS: u32 = WM_APP + 1;
@@ -83,6 +83,8 @@ pub enum SystemEvent {
     Tray(TrayAction),
     /// A second instance started and asked this one to show its main window.
     ActivateRequested,
+    /// A Together started from another file wants to take over: save and end.
+    LeaveRequested,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -141,6 +143,7 @@ struct State {
     click_through_checked: bool,
     icon: HICON,
     activate_msg: u32,
+    leave_msg: u32,
     taskbar_created_msg: u32,
 }
 
@@ -290,6 +293,7 @@ fn run_thread(
             click_through_checked: false,
             icon,
             activate_msg: activate_message(),
+            leave_msg: leave_message(),
             taskbar_created_msg,
         });
     });
@@ -584,10 +588,14 @@ unsafe extern "system" fn wnd_proc(
         }
         _ => {}
     }
-    let special = with_state(|st| (st.activate_msg, st.taskbar_created_msg));
-    if let Some((activate, created)) = special {
+    let special = with_state(|st| (st.activate_msg, st.leave_msg, st.taskbar_created_msg));
+    if let Some((activate, leave, created)) = special {
         if msg == activate {
             with_state(|st| emit(st, SystemEvent::ActivateRequested));
+            return LRESULT(0);
+        }
+        if msg == leave {
+            with_state(|st| emit(st, SystemEvent::LeaveRequested));
             return LRESULT(0);
         }
         if msg == created {
@@ -663,6 +671,33 @@ mod tests {
         assert!(matches!(second, Instance::Secondary { signal_sent: true }));
         let ev = host.events().recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(ev, SystemEvent::ActivateRequested);
+    }
+
+    #[test]
+    fn a_start_from_another_file_takes_over() {
+        use crate::instance::claim;
+        let cfg = test_config("claim");
+        let me = std::env::current_exe().unwrap();
+        let first = claim(&cfg.names, &me)
+            .unwrap()
+            .expect("nobody else is there");
+        let host = SystemHost::start(cfg.clone(), || {}).unwrap();
+        let event = || host.events().recv_timeout(Duration::from_secs(5)).unwrap();
+
+        // The same file again: the window of the first one comes.
+        assert!(claim(&cfg.names, &me).unwrap().is_none());
+        assert_eq!(event(), SystemEvent::ActivateRequested);
+
+        // Another file: the first one ends, then the new one has the lock.
+        let names = cfg.names.clone();
+        let new = std::thread::spawn(move || {
+            claim(&names, std::path::Path::new("C:\\other.exe"))
+                .unwrap()
+                .is_some()
+        });
+        assert_eq!(event(), SystemEvent::LeaveRequested);
+        drop(first);
+        assert!(new.join().unwrap());
     }
 
     #[test]

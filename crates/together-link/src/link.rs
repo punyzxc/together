@@ -4,7 +4,9 @@
 use crate::order::{Item, Order, Out};
 use crate::speed::Speed;
 use iroh::address_lookup::memory::MemoryLookup;
-use iroh::endpoint::{presets, Connection, QuicTransportConfig, RecvStream, SendStream};
+use iroh::endpoint::{
+    presets, Connection, ConnectionError, QuicTransportConfig, RecvStream, SendStream,
+};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -26,6 +28,11 @@ const SILENT: Duration = Duration::from_secs(8);
 const SEARCH: Duration = Duration::from_secs(12);
 /// Pauses between attempts to reach the friend.
 const AGAIN: [u64; 5] = [1, 2, 4, 8, 15];
+/// The same with a code. The friend may have made it a moment ago: it takes some seconds until
+/// others can find a computer that is new on the network.
+const JOIN_AGAIN: [u64; 6] = [3, 3, 3, 5, 8, 15];
+/// Told to somebody who may not come in.
+const NO: u32 = 1;
 
 /// Our own key. Whoever has it can pretend to be us, so it stays on this computer.
 #[derive(Clone, PartialEq, Eq)]
@@ -127,8 +134,10 @@ pub enum News {
     Invite(String),
     /// Remember this friend.
     Met(Friend),
-    /// The code was wrong, old, or the friend is not there.
+    /// The code was wrong or used already.
     NotMet,
+    /// The friend who sent the code is not there yet; it goes on by itself.
+    NotThere,
     /// Connected; `direct`: without a server in between.
     Up {
         direct: bool,
@@ -182,8 +191,16 @@ pub struct Link {
 
 impl Link {
     /// Connects to `friend` whenever that is possible, until it is dropped. `hear` is called on
-    /// the thread of the link and must not wait.
-    pub fn start(key: Key, friend: Option<Friend>, reach: Reach, hear: Hear) -> Option<Link> {
+    /// the thread of the link and must not wait. `code`: an invitation from an earlier time that
+    /// nobody has used yet, an own one or one of somebody else.
+    pub fn start(
+        key: Key,
+        friend: Option<Friend>,
+        code: Option<&str>,
+        reach: Reach,
+        hear: Hear,
+    ) -> Option<Link> {
+        let code = code.and_then(uncode);
         let (tx, rx) = mpsc::unbounded_channel();
         let speed = Shared::default();
         let its = speed.clone();
@@ -194,7 +211,7 @@ impl Link {
                     .enable_all()
                     .build();
                 if let Ok(rt) = rt {
-                    rt.block_on(live(key, friend, reach, hear, rx, its));
+                    rt.block_on(live(key, friend, code, reach, hear, rx, its));
                     // Whatever still looks for something must not hold the program up.
                     rt.shutdown_timeout(Duration::from_millis(200));
                 }
@@ -207,12 +224,12 @@ impl Link {
         })
     }
 
-    /// Is there a code in this text?
-    pub fn is_code(text: &str) -> bool {
-        uncode(text).is_some()
+    /// The code in this text, without what is around it, and who made it.
+    pub fn code_in(text: &str) -> Option<(String, Friend)> {
+        uncode(text).map(|(f, t)| (code(f, &t), f))
     }
 
-    /// Asks for a code; an older one stops working.
+    /// Asks for a code. It stays the same until somebody uses it.
     pub fn invite(&self) {
         let _ = self.tx.send(Do::Invite);
     }
@@ -280,9 +297,20 @@ enum Net {
     Knock(Connection),
     /// Nobody opened, or the wrong one did.
     Closed,
-    /// A friend is connected: known already, or with the right ticket.
-    Friend(Connection, bool),
+    /// The same with a code. True: they said no.
+    NotJoined(bool),
+    Friend(Connection, How),
     Gone(usize),
+}
+
+/// How a friend got connected.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum How {
+    Known,
+    /// They came with our ticket.
+    Guest,
+    /// We came with theirs.
+    Joined,
 }
 
 async fn bind(key: &Key, reach: &Reach) -> Result<Endpoint, ()> {
@@ -307,6 +335,7 @@ async fn bind(key: &Key, reach: &Reach) -> Result<Endpoint, ()> {
 async fn live(
     key: Key,
     mut friend: Option<Friend>,
+    mut code_then: Option<(Friend, Ticket)>,
     reach: Reach,
     hear: Hear,
     mut rx: UnboundedReceiver<Do>,
@@ -323,7 +352,7 @@ async fn live(
                         d = rx.recv() => match d {
                             None | Some(Do::Stop) => return,
                             Some(Do::Invite | Do::Join(_)) => hear(News::NotMet),
-                            Some(Do::Forget) => friend = None,
+                            Some(Do::Forget) => (friend, code_then) = (None, None),
                             Some(_) => {}
                         }
                     }
@@ -350,7 +379,14 @@ async fn live(
         })
     };
     let me = key.friend();
-    let mut ticket: Option<Ticket> = None;
+    let (mine, theirs) = (
+        |c: &(Friend, Ticket)| c.0 == me,
+        |c: &(Friend, Ticket)| c.0 != me,
+    );
+    let mut ticket: Option<Ticket> = code_then.filter(mine).map(|c| c.1);
+    let mut joining = code_then.filter(theirs);
+    let (mut join_busy, mut join_tries) = (false, 0);
+    let mut join_at = tokio::time::Instant::now();
     let mut line: Option<Line> = None;
     let mut count = 0;
     let mut tries = 0;
@@ -364,20 +400,31 @@ async fn live(
                 dialing = true;
                 call(&ep, caller.unwrap_or(me), None, net_tx.clone());
             }
+            () = tokio::time::sleep_until(join_at), if joining.is_some() && !join_busy => {
+                if let Some((f, t)) = joining {
+                    join_busy = true;
+                    call(&ep, f, Some(t), net_tx.clone());
+                }
+            }
             d = rx.recv() => match d {
                 None | Some(Do::Stop) => break,
                 Some(Do::Invite) => {
-                    let t = SecretKey::generate().to_bytes();
-                    let t: Ticket = std::array::from_fn(|i| t[i]);
-                    ticket = Some(t);
+                    let t = *ticket.get_or_insert_with(|| {
+                        let t = SecretKey::generate().to_bytes();
+                        std::array::from_fn(|i| t[i])
+                    });
                     hear(News::Invite(code(me, &t)));
                 }
                 Some(Do::Join(s)) => match uncode(&s).filter(|(f, _)| *f != me) {
-                    Some((f, t)) => call(&ep, f, Some(t), net_tx.clone()),
+                    new @ Some(_) if new != joining => {
+                        (joining, join_tries) = (new, 0);
+                        join_at = tokio::time::Instant::now();
+                    }
+                    Some(_) => {}
                     None => hear(News::NotMet),
                 },
                 Some(Do::Forget) => {
-                    (friend, ticket) = (None, None);
+                    (friend, ticket, joining) = (None, None, None);
                     if line.take().is_some() {
                         *lock(&speed) = None;
                         hear(News::Down);
@@ -407,29 +454,46 @@ async fn live(
                     tokio::spawn(async move {
                         let open = tokio::time::timeout(SILENT, answer(&c, known, t));
                         match open.await {
-                            Ok(Some(fresh)) => drop(tx.send(Net::Friend(c, fresh))),
-                            _ => c.close(1u32.into(), b"no"),
+                            Ok(Some(how)) => drop(tx.send(Net::Friend(c, how))),
+                            _ => c.close(NO.into(), b"no"),
                         }
                     });
                 }
                 Some(Net::Closed) => {
-                    if !dialing {
-                        hear(News::NotMet);
-                    }
                     dialing = false;
                     let pause = AGAIN[tries.min(AGAIN.len() - 1)];
                     tries += 1;
                     dial_at = tokio::time::Instant::now() + Duration::from_secs(pause);
                 }
-                Some(Net::Friend(c, fresh)) => {
+                Some(Net::NotJoined(refused)) => {
+                    join_busy = false;
+                    let pause = JOIN_AGAIN[join_tries.min(JOIN_AGAIN.len() - 1)];
+                    join_tries += 1;
+                    join_at = tokio::time::Instant::now() + Duration::from_secs(pause);
+                    if refused && joining.take().is_some() {
+                        hear(News::NotMet);
+                    } else if joining.is_some() && join_tries == JOIN_AGAIN.len() {
+                        hear(News::NotThere);
+                    }
+                }
+                Some(Net::Friend(c, how)) => {
                     let f = Friend(*c.remote_id().as_bytes());
-                    if fresh {
-                        // The ticket was used by somebody: nobody else can use it.
-                        (friend, ticket) = (Some(f), None);
-                        hear(News::Met(f));
-                    } else if friend != Some(f) {
-                        c.close(1u32.into(), b"no");
+                    let expected = match how {
+                        How::Known => friend == Some(f),
+                        // Whoever used the ticket first: nobody else can use it.
+                        How::Guest => ticket.take().is_some(),
+                        How::Joined => {
+                            join_busy = false;
+                            joining.take_if(|j| j.0 == f).is_some()
+                        }
+                    };
+                    if !expected {
+                        c.close(NO.into(), b"no");
                         continue; // forgotten meanwhile
+                    }
+                    if how != How::Known {
+                        (friend, ticket, joining) = (Some(f), None, None);
+                        hear(News::Met(f));
                     }
                     (dialing, tries) = (false, 0);
                     count += 1;
@@ -456,27 +520,18 @@ async fn live(
     let _ = tokio::time::timeout(Duration::from_millis(800), ep.close()).await;
 }
 
-/// Calls a friend, with a ticket for the first time.
+/// Calls a friend once, with a ticket for the first time.
 fn call(ep: &Endpoint, f: Friend, ticket: Option<Ticket>, tx: UnboundedSender<Net>) {
     let Some(id) = f.id() else { return };
     let ep = ep.clone();
     tokio::spawn(async move {
-        // The friend may have made the code a moment ago: it takes some seconds until others can
-        // find a computer that is new on the network.
-        let tries = if ticket.is_some() { 8 } else { 1 };
-        for n in 1..=tries {
-            let news =
-                match tokio::time::timeout(Duration::from_secs(20), once(&ep, id, ticket)).await {
-                    Ok(Ok(c)) => Net::Friend(c, ticket.is_some()),
-                    Ok(Err(false)) if n < tries => {
-                        tokio::time::sleep(Duration::from_secs(3)).await;
-                        continue;
-                    }
-                    _ => Net::Closed,
-                };
-            let _ = tx.send(news);
-            return;
-        }
+        let c = tokio::time::timeout(Duration::from_secs(20), once(&ep, id, ticket)).await;
+        let _ = tx.send(match (c, ticket) {
+            (Ok(Ok(c)), None) => Net::Friend(c, How::Known),
+            (Ok(Ok(c)), Some(_)) => Net::Friend(c, How::Joined),
+            (_, None) => Net::Closed,
+            (c, Some(_)) => Net::NotJoined(matches!(c, Ok(Err(true)))),
+        });
     });
 }
 
@@ -496,12 +551,16 @@ async fn once(ep: &Endpoint, id: EndpointId, ticket: Option<Ticket>) -> Result<C
     };
     match ask.await {
         Some(yes) if yes == [VERSION] => Ok(c),
-        _ => Err(true),
+        _ => {
+            let no =
+                |e| matches!(e, ConnectionError::ApplicationClosed(a) if a.error_code == NO.into());
+            Err(c.close_reason().is_some_and(no))
+        }
     }
 }
 
-/// Opens for a friend or for the holder of the ticket. True: it was the ticket.
-async fn answer(c: &Connection, known: bool, ticket: Option<Ticket>) -> Option<bool> {
+/// Opens for a friend or for the holder of the ticket.
+async fn answer(c: &Connection, known: bool, ticket: Option<Ticket>) -> Option<How> {
     let (mut send, mut recv) = c.accept_bi().await.ok()?;
     let hello = recv.read_to_end(12).await.ok()?;
     let [VERSION, with, theirs @ ..] = hello.as_slice() else {
@@ -518,7 +577,7 @@ async fn answer(c: &Connection, known: bool, ticket: Option<Ticket>) -> Option<b
     }
     send.write_all(&[VERSION]).await.ok()?;
     send.finish().ok()?;
-    Some(fresh)
+    Some(if fresh { How::Guest } else { How::Known })
 }
 
 const FRAME: u8 = 1;

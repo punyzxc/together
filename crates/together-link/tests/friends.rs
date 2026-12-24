@@ -18,9 +18,13 @@ impl Side {
     }
 
     fn reach(key: &Key, friend: Option<Friend>, reach: Reach) -> Side {
+        Self::with(key, friend, None, reach)
+    }
+
+    fn with(key: &Key, friend: Option<Friend>, code: Option<&str>, reach: Reach) -> Side {
         let (tx, news) = channel();
         let hear = Arc::new(move |n| drop(tx.send(n)));
-        let link = Link::start(key.clone(), friend, reach, hear).unwrap();
+        let link = Link::start(key.clone(), friend, code, reach, hear).unwrap();
         Side { link, news }
     }
 
@@ -88,6 +92,47 @@ fn friends_meet_once_and_find_each_other_again() {
     a.link.forget();
     b.wait("forgotten", |n| (n == News::Down).then_some(()));
     a.quiet(2500);
+}
+
+/// The code was sent; both programs were closed and opened again in any order.
+#[test]
+fn an_invitation_survives_a_restart() {
+    let net = MemoryLookup::new();
+    let here = || Reach::Here(net.clone());
+    let (ka, kb) = (Key::new(), Key::new());
+    let a = Side::new(&ka, None, &net);
+    let invite = |a: &Side| {
+        a.link.invite();
+        a.wait("code", |n| match n {
+            News::Invite(c) => Some(c),
+            _ => None,
+        })
+    };
+    let code = invite(&a);
+    assert_eq!(invite(&a), code, "the one that was sent stays good");
+    drop(a);
+    let file = format!("Together-{} (1).exe", &code["together-".len()..]);
+    assert_eq!(Link::code_in(&file), Some((code.clone(), ka.friend())));
+
+    // The guest is first and waits.
+    let b = Side::with(&kb, None, Some(&code), here());
+    b.quiet(1500);
+    let a = Side::with(&ka, None, Some(&code), here());
+    let met = |n| match n {
+        News::Met(f) => Some(f),
+        _ => None,
+    };
+    assert_eq!(a.wait("a meets", met), kb.friend());
+    assert_eq!(b.wait("b meets", met), ka.friend());
+    a.up();
+    b.up();
+
+    // Used up, for a stranger; but not for the friend who did not hear the answer.
+    let c = Side::with(&Key::new(), None, Some(&code), here());
+    c.wait("a stranger", |n| (n == News::NotMet).then_some(()));
+    drop(b);
+    let b = Side::with(&kb, None, Some(&code), here());
+    assert_eq!(b.wait("b again", met), ka.friend());
 }
 
 fn picture(n: u32) -> Vec<u8> {
