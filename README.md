@@ -4,6 +4,13 @@
 
 # Together
 
+<p>
+  <a href="LICENSE"><img src=".github/badges/license.svg" height="32" alt="license: MIT"></a>
+  <a href="rust-toolchain.toml"><img src=".github/badges/rust.svg" height="32" alt="Rust: stable"></a>
+  <a href="#together"><img src=".github/badges/windows.svg" height="32" alt="Windows: 11"></a>
+  <a href="#english"><img src=".github/badges/spark.svg" height="32" alt="status: alpha"></a>
+</p>
+
 Камеры собеседников из звонка в Discord поверх игры, фильма или любых других окон. Маленькая программа для Windows 11, написанная на Rust.
 
 [English](#english)
@@ -91,7 +98,7 @@ cargo test --workspace
 
 ## Лицензии
 
-Лицензия самого проекта ещё не выбрана. Использованы: [Slint](https://slint.dev) (Royalty-free 2.0), шрифт [Onest](https://github.com/googlefonts/onest) (OFL 1.1), значки [Lucide](https://lucide.dev) (ISC), модель лиц [YuNet](https://github.com/ShiqiYu/YuNet) (BSD-3-Clause). Тексты лицензий: [THIRD_PARTY.txt](app/THIRD_PARTY.txt).
+Собственный код распространяется по лицензии [MIT](LICENSE). Использованы: [Slint](https://slint.dev) (Royalty-free 2.0), шрифт [Onest](https://github.com/googlefonts/onest) (OFL 1.1), значки [Lucide](https://lucide.dev) (ISC), модель лиц [YuNet](https://github.com/ShiqiYu/YuNet) (BSD-3-Clause). Тексты лицензий: [THIRD_PARTY.txt](app/THIRD_PARTY.txt).
 
 ---
 
@@ -124,3 +131,5 @@ Percent of the whole CPU, one computer, a simulated 1280 × 720 call. The proces
 **Status: alpha.** On a real Discord the window and the camera are found and the video goes on under other windows. A live camera in a dark room got its card within a second. A mask on a live face has not been verified yet; most tests use a simulated call.
 
 Build: `cargo build --release -p together`. Test: `cargo test --workspace`.
+
+License: [MIT](LICENSE). Third-party parts keep their own licenses, see [THIRD_PARTY.txt](app/THIRD_PARTY.txt).
