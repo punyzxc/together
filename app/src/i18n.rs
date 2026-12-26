@@ -144,6 +144,9 @@ strings! {
     set_own_missing, "own-missing", "Камера не найдена. Подключите её.", "No camera found. Please connect it.";
     set_own_denied, "own-denied", "Windows не даёт доступ к камере. Разрешите его: Параметры, Конфиденциальность, Камера.", "Windows blocks the camera. Allow it: Settings, Privacy, Camera.";
     set_own_busy, "own-busy", "Вашу камеру держит Discord или другая программа. Выберите в Discord камеру Together: Настройки, Голос и видео, Камера.", "Discord or another program holds your camera. Choose the camera Together in Discord: Settings, Voice & Video, Camera.";
+    set_taken, "taken", "Игра во весь экран может закрывать карточки. Если их не видно, выберите в настройках игры режим «Без рамки».", "A full-screen game can hide the cards. If you do not see them, choose the borderless mode in the settings of the game.";
+    set_taken_more, "taken-more", "Нет такого режима, а видеокарта NVIDIA? В панели NVIDIA для «Метода отображения Vulkan/OpenGL» выберите слой поверх DXGI.", "No such mode, and a graphics card by NVIDIA? In the NVIDIA Control Panel set the Vulkan/OpenGL present method to layered on DXGI.";
+    set_taken_ok, "taken-ok", "Понятно", "Got it";
     set_own_gone, "own-gone", "Камера перестала отвечать. Пробую снова.", "The camera stopped answering. Trying again.";
     set_subtitles, "subtitles", "Не закрывать субтитры", "Keep subtitles clear";
     set_subtitles_hint, "subtitles-hint", "Карточки не заходят в низ экрана.", "Cards stay out of the bottom of the screen.";

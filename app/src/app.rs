@@ -634,6 +634,7 @@ impl App {
                     self.save_soon();
                 }
             }
+            Update::Taken => ui.set_taken(true),
             Update::Cards(slots) => {
                 // "Participant 2" is the second card, whatever its slot; a new set starts over.
                 self.cards = slots;

@@ -46,6 +46,7 @@ fn the_own_camera_is_there_when_somebody_watches() {
     let world = World {
         finder: finder(&call),
         screens: Box::new(move || vec![everywhere]),
+        taken: Box::new(|| false),
         sleeps: Box::new(|_| false),
         wake: Box::new(|_, _| false),
         // It sees what the second tile of the call shows.

@@ -5,6 +5,7 @@
 pub mod app;
 pub mod awake;
 pub mod camera;
+pub mod climb;
 pub mod cover;
 pub mod decor;
 pub mod i18n;

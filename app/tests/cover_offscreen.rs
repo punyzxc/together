@@ -5,15 +5,16 @@
 mod call;
 
 use call::*;
-use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use together::app::look_of;
-use together::cover::covered;
+use together::cover::{covered, under_full_screen};
 use together::pilot::{Cmd, Pilot, Prefs, State, World};
 use together::spots::{Area, Arrange};
 use together_system::settings::Shape;
-use windows::Win32::Foundation::{HWND, RECT};
+use windows::core::BOOL;
+use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 fn rect(hwnd: isize) -> RECT {
@@ -75,6 +76,7 @@ fn world(call: &Arc<AtomicIsize>, sleeps: bool, wakes: &Arc<Wakes>) -> World {
     World {
         finder: finder(call),
         screens: Box::new(|| vec![screen()]),
+        taken: Box::new(|| false),
         sleeps: Box::new(move |_| sleeps),
         wake: Box::new(move |_, asked| {
             wakes.0[usize::from(asked)].fetch_add(1, Ordering::SeqCst);
@@ -171,4 +173,116 @@ fn once_agreed_a_fresh_call_is_restarted_a_single_time() {
     std::thread::sleep(Duration::from_millis(2500));
     assert_eq!(wakes.0[0].load(Ordering::SeqCst), 1);
     assert_eq!(wakes.0[1].load(Ordering::SeqCst), 0);
+}
+
+/// The windows of the cards of this program, front to back. Only names of classes are read.
+fn cards() -> Vec<isize> {
+    unsafe extern "system" fn add(hwnd: HWND, out: LPARAM) -> BOOL {
+        let (mut pid, mut name) = (0, [0u16; 64]);
+        // SAFETY: queries with valid buffers and our own pointer.
+        unsafe {
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            let n = GetClassNameW(hwnd, &mut name) as usize;
+            let class = String::from_utf16_lossy(&name[..n]);
+            if pid == std::process::id() && class.starts_with("TogetherOverlayCard") {
+                (*(out.0 as *mut Vec<isize>)).push(hwnd.0 as isize);
+            }
+        }
+        true.into()
+    }
+    let mut out: Vec<isize> = Vec::new();
+    // SAFETY: the callback only runs during the call, while `out` lives.
+    unsafe { EnumWindows(Some(add), LPARAM(&raw mut out as isize)) }.expect("windows");
+    out
+}
+
+fn any_under(screen: RECT) -> bool {
+    cards().iter().any(|c| under_full_screen(*c, &[screen]))
+}
+
+fn soon(what: &str, limit: Duration, f: impl Fn() -> bool) {
+    let begin = Instant::now();
+    while !f() {
+        assert!(begin.elapsed() < limit, "{what}: not in time");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    eprintln!("{what}: {} ms", begin.elapsed().as_millis());
+}
+
+fn the_cards_rise(click_through: bool) {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let window = call_with_two_cameras();
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    let call = Arc::new(AtomicIsize::new(window.hwnd));
+    let mut prefs = prefs(screen().left, false);
+    prefs.click_through = click_through;
+    let a = prefs.area;
+    let monitor = RECT {
+        left: a.x,
+        top: a.y,
+        right: a.x + a.w,
+        bottom: a.y + a.h,
+    };
+    let part = RECT {
+        bottom: monitor.bottom - 40,
+        ..monitor
+    };
+    let message = Cover::game(part).expect("message");
+    let game = Cover::game(monitor).expect("game");
+    let taken = Arc::new(AtomicBool::new(false));
+    let mut world = world(&call, false, &Arc::default());
+    world.screens = Box::new(move || vec![monitor]);
+    let says = taken.clone();
+    world.taken = Box::new(move || says.load(Ordering::SeqCst));
+    let pilot = Pilot::with(prefs, sink(&seen), world, false).expect("pilot");
+    pilot.send(Cmd::Go(None));
+    wait("two cameras", &seen, 9, live);
+    assert!(!cards().is_empty());
+
+    // Not the whole screen: a message may stay in front.
+    message.on_top();
+    assert!(!any_under(monitor));
+    drop(message);
+
+    game.on_top();
+    assert!(any_under(monitor), "the game is in front");
+    pilot.send(Cmd::Front(game.hwnd));
+    soon("in front", Duration::from_secs(3), || !any_under(monitor));
+    // SAFETY: a query.
+    let active = unsafe { GetForegroundWindow() }.0 as isize;
+    assert!(!cards().contains(&active), "the focus stays where it was");
+    assert_eq!(seen.lock().unwrap().taken, 0);
+
+    // The game comes again by itself while the pilot still looks.
+    game.on_top();
+    soon("again", Duration::from_secs(3), || !any_under(monitor));
+
+    // One that insists wins, and the user is told once that the screen is taken.
+    taken.store(true, Ordering::SeqCst);
+    for _ in 0..3 * together::climb::TRIES {
+        game.on_top();
+        pilot.send(Cmd::Front(game.hwnd));
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    game.on_top();
+    std::thread::sleep(Duration::from_millis(3200));
+    assert!(any_under(monitor), "the cards gave way");
+    assert_eq!(seen.lock().unwrap().taken, 1);
+
+    // The user turned to something else and came back.
+    pilot.send(Cmd::Front(window.hwnd));
+    pilot.send(Cmd::Front(game.hwnd));
+    soon("after a return", Duration::from_secs(3), || {
+        !any_under(monitor)
+    });
+}
+
+#[test]
+fn the_cards_come_back_in_front_of_a_game() {
+    the_cards_rise(false);
+}
+
+#[test]
+fn so_do_cards_that_let_clicks_through() {
+    the_cards_rise(true);
 }

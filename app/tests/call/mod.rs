@@ -299,6 +299,7 @@ pub struct Seen {
     pub spots: [Option<CardBounds>; 7],
     pub still: Option<(u32, u32)>,
     pub sleepy: bool,
+    pub taken: usize,
 }
 
 pub fn wait(what: &str, seen: &Mutex<Seen>, limit: u64, f: impl Fn(&Seen) -> bool) {
@@ -334,6 +335,7 @@ pub fn sink(seen: &Arc<Mutex<Seen>>) -> Sink {
             }
             Update::Moved { slot, bounds } => s.spots[slot] = Some(bounds),
             Update::Sleepy(v) => s.sleepy = v,
+            Update::Taken => s.taken += 1,
             Update::Still(i) => s.still = i.map(|i| (i.width, i.height)),
             _ => {}
         }
@@ -367,6 +369,16 @@ pub struct Cover {
 
 impl Cover {
     pub fn open(r: RECT) -> Option<Cover> {
+        Self::with(r, WINDOW_EX_STYLE(0))
+    }
+
+    /// Like a game that fills the screen. It is made that way from the start: Windows does not
+    /// always let a program in the background do it later.
+    pub fn game(r: RECT) -> Option<Cover> {
+        Self::with(r, WS_EX_TOPMOST)
+    }
+
+    fn with(r: RECT, more: WINDOW_EX_STYLE) -> Option<Cover> {
         if r.left < virtual_right() {
             return None;
         }
@@ -384,7 +396,7 @@ impl Cover {
                 };
                 RegisterClassW(&wc);
                 let hwnd = CreateWindowExW(
-                    WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                    WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | more,
                     class,
                     w!(""),
                     WS_POPUP,
@@ -411,6 +423,14 @@ impl Cover {
             hwnd,
             thread: Some(thread),
         })
+    }
+
+    /// The first among the windows that are always on top, for one that was opened as such.
+    pub fn on_top(&self) {
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        let me = HWND(self.hwnd as *mut _);
+        // SAFETY: our own window, which is outside the desktop.
+        unsafe { SetWindowPos(me, Some(HWND_TOPMOST), 0, 0, 0, 0, flags) }.expect("on top");
     }
 
     /// In front of the other window, like a film that was started. Windows decides by itself

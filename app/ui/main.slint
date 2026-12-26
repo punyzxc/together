@@ -134,10 +134,12 @@ export component MainWindow inherits Window {
     in property <bool> me-here;              // the own card is on the screen
     in property <bool> only-me;              // the own card is the only one: no call is needed
     property <bool> calm: status == Status.live || (only-me && (status == Status.no-call || status == Status.looking || status == Status.no-cameras));
+    property <bool> noted: taken && calm && !sleepy && own-note == "";
     in property <bool> own;                  // Together uses the own camera
     in property <string> own-note;           // why it gives no picture
     in property <[string]> cameras;
     in property <int> camera;
+    in-out property <bool> taken;           // an application has the screen for itself
     in property <bool> sleepy;               // Discord will stop drawing under other windows
 
     callback main-action();
@@ -268,7 +270,8 @@ export component MainWindow inherits Window {
             title: Tr.frame;
             for f[i] in root.frames: PickTile { shelf: true; label: f.label; picture: f.picture; tinted: i == 0; picture-size: i == 0 ? 18px : 34px; checked: root.frame == i; clicked => { root.pick-frame(i); } }
         }
-        Row {
+        // The note needs the room until it was read.
+        if !root.noted: Row {
             title: Tr.mask;
             for m[i] in root.masks: PickTile { shelf: true; label: m.label; picture: m.picture; tinted: i == 0; picture-size: i == 0 ? 18px : 34px; checked: root.mask == i; clicked => { root.pick-mask(i); } }
         }
@@ -277,7 +280,16 @@ export component MainWindow inherits Window {
             Hint { text: Tr.size; vertical-alignment: center; }
             Slider { horizontal-stretch: 1; label: Tr.size; value: root.size; moved(v) => { root.size-moved(v); } }
         }
-        if root.calm && !root.sleepy && root.own-note == "": Row {
+        if root.noted: Rectangle {
+            background: Theme.tile; border-radius: Theme.r-tile;
+            VerticalLayout {
+                padding: 10px; spacing: 6px;
+                Words { text: Tr.taken; font-size: Theme.t-small; }
+                Hint { text: Tr.taken-more; }
+                PlainButton { text: Tr.taken-ok; clicked => { root.taken = false; } }
+            }
+        }
+        if !root.noted && root.calm && !root.sleepy && root.own-note == "": Row {
             title: Tr.place;
             for s[i] in [Tr.place-corners, Tr.place-right, Tr.place-left, Tr.place-top]: PlaceTile { label: s; kind: i; clicked => { root.pick-place(i); } }
         }

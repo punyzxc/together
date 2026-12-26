@@ -7,8 +7,9 @@ use windows::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
 };
 use windows::Win32::Graphics::Gdi::{
-    CombineRgn, CreateRectRgnIndirect, DeleteObject, EnumDisplayMonitors, COMPLEXREGION, HDC,
-    HMONITOR, HRGN, NULLREGION, RGN_DIFF, RGN_OR,
+    CombineRgn, CreateRectRgnIndirect, DeleteObject, EnumDisplayMonitors, GetMonitorInfoW,
+    MonitorFromWindow, COMPLEXREGION, HDC, HMONITOR, HRGN, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    NULLREGION, RGN_DIFF, RGN_OR,
 };
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -50,7 +51,7 @@ fn places(hwnd: HWND) -> Option<(RECT, RECT)> {
 /// Windows in front of `hwnd` that hide what is behind them.
 struct Front {
     stop: HWND,
-    solid: Vec<RECT>,
+    solid: Vec<(HWND, RECT)>,
     reached: bool,
 }
 
@@ -90,7 +91,7 @@ unsafe extern "system" fn in_front(hwnd: HWND, out: LPARAM) -> BOOL {
             }
         }
         if let Some((_, drawn)) = places(hwnd) {
-            front.solid.push(drawn);
+            front.solid.push((hwnd, drawn));
         }
         true.into()
     }
@@ -139,7 +140,7 @@ pub fn covered(hwnd: isize, screens: &[RECT]) -> bool {
         if screens.iter().any(|s| overlap(s, &drawn) > 0) {
             left = COMPLEXREGION;
         }
-        for s in &front.solid {
+        for (_, s) in &front.solid {
             let r = CreateRectRgnIndirect(s);
             left = CombineRgn(Some(rest), Some(rest), Some(r), RGN_DIFF);
             let _ = DeleteObject(r.into());
@@ -149,7 +150,90 @@ pub fn covered(hwnd: isize, screens: &[RECT]) -> bool {
     }
 }
 
-/// Reports every window the user turns to. Dropping it ends the thread.
+/// Parts of Windows that may fill the screen for a moment and need it for themselves.
+const SYSTEM: [&str; 8] = [
+    "explorer.exe",
+    "lockapp.exe",
+    "logonui.exe",
+    "screenclippinghost.exe",
+    "searchhost.exe",
+    "shellexperiencehost.exe",
+    "snippingtool.exe",
+    "startmenuexperiencehost.exe",
+];
+
+/// The file name is only compared, never kept.
+fn is_system(hwnd: HWND) -> bool {
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    let mut pid = 0;
+    let mut buf = [0u16; 1024];
+    let mut len = buf.len() as u32;
+    // SAFETY: queries with valid buffers; the handle is closed.
+    let read = unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return false;
+        };
+        let text = PWSTR(buf.as_mut_ptr());
+        let read = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, text, &mut len);
+        let _ = CloseHandle(p);
+        read
+    };
+    if read.is_err() {
+        return false;
+    }
+    let path = String::from_utf16_lossy(&buf[..len as usize]).to_lowercase();
+    let name = path.rsplit('\\').next().unwrap_or("");
+    SYSTEM.contains(&name)
+}
+
+fn fills(r: &RECT, screen: &RECT) -> bool {
+    r.left <= screen.left
+        && r.top <= screen.top
+        && r.right >= screen.right
+        && r.bottom >= screen.bottom
+}
+
+/// Is a window that fills a whole screen in front of this card? Smaller ones do not count: a
+/// message or a menu may be on top of a card.
+pub fn under_full_screen(card: isize, screens: &[RECT]) -> bool {
+    let card = HWND(card as *mut _);
+    let mut front = Front {
+        stop: card,
+        solid: Vec::new(),
+        reached: false,
+    };
+    // SAFETY: the callback only runs during the call, while `front` lives.
+    let _ = unsafe { EnumWindows(Some(in_front), LPARAM(&raw mut front as isize)) };
+    let Some((_, place)) = places(card).filter(|_| front.reached) else {
+        return false;
+    };
+    let mine = |s: &&RECT| overlap(s, &place) > 0;
+    let over = |r: &RECT| screens.iter().filter(mine).any(|s| fills(r, s));
+    front.solid.iter().any(|(h, r)| over(r) && !is_system(*h))
+}
+
+/// Does this window fill the monitor it is on?
+fn fills_monitor(hwnd: HWND) -> bool {
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: queries with a valid out pointer.
+    let known = unsafe {
+        let m = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(m, &mut info).as_bool()
+    };
+    known && places(hwnd).is_some_and(|(_, drawn)| fills(&drawn, &info.rcMonitor))
+}
+
+/// Reports every window the user turns to, and when that window begins to fill the screen.
+/// Dropping it ends the thread.
 pub struct FrontWatcher {
     thread: u32,
     join: Option<std::thread::JoinHandle<()>>,
@@ -170,11 +254,86 @@ unsafe extern "system" fn on_front(
     _: u32,
     _: u32,
 ) {
+    tell(hwnd);
+    follow(hwnd);
+}
+
+fn tell(hwnd: HWND) {
     TELL.with(|t| {
         if let Some(tell) = t.borrow().as_ref() {
             tell(hwnd.0 as isize);
         }
     });
+}
+
+/// The window in front, the hook on its thread, and whether it filled the screen just now.
+struct Followed {
+    hwnd: HWND,
+    hook: HWINEVENTHOOK,
+    full: bool,
+}
+
+thread_local! {
+    static FOLLOWED: std::cell::RefCell<Option<Followed>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Listens to the moves of this one window. Those of all windows would come with every move of
+/// the mouse, and that is no work to do during a game.
+fn follow(hwnd: HWND) {
+    let full = fills_monitor(hwnd);
+    // SAFETY: an out-of-context hook on the thread that owns the window; the old one goes.
+    let hook = unsafe {
+        let mut pid = 0;
+        let thread = GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if thread == 0 {
+            HWINEVENTHOOK::default() // zero would mean every thread
+        } else {
+            SetWinEventHook(
+                EVENT_OBJECT_LOCATIONCHANGE,
+                EVENT_OBJECT_LOCATIONCHANGE,
+                None,
+                Some(on_move),
+                pid,
+                thread,
+                WINEVENT_OUTOFCONTEXT,
+            )
+        }
+    };
+    let new = (!hook.is_invalid()).then_some(Followed { hwnd, hook, full });
+    leave(FOLLOWED.with(|f| f.replace(new)));
+}
+
+fn leave(old: Option<Followed>) {
+    if let Some(old) = old {
+        // SAFETY: a hook of this thread.
+        let _ = unsafe { UnhookWinEvent(old.hook) };
+    }
+}
+
+unsafe extern "system" fn on_move(
+    _: HWINEVENTHOOK,
+    _: u32,
+    hwnd: HWND,
+    object: i32,
+    child: i32,
+    _: u32,
+    _: u32,
+) {
+    if object != OBJID_WINDOW.0 || child != 0 {
+        return;
+    }
+    let begins = FOLLOWED.with(|f| {
+        let mut f = f.borrow_mut();
+        let Some(f) = f.as_mut().filter(|f| f.hwnd == hwnd) else {
+            return false;
+        };
+        let was = std::mem::replace(&mut f.full, fills_monitor(hwnd));
+        f.full && !was
+    });
+    if begins {
+        tell(hwnd);
+    }
 }
 
 impl FrontWatcher {
@@ -203,10 +362,12 @@ impl FrontWatcher {
                     if hook.is_invalid() {
                         return;
                     }
+                    follow(GetForegroundWindow());
                     while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
                         DispatchMessageW(&msg);
                     }
                     let _ = UnhookWinEvent(hook);
+                    leave(FOLLOWED.with(|f| f.take()));
                 }
             })
             .ok()?;

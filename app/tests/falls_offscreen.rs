@@ -37,6 +37,7 @@ fn the_cards_survive_failures_inside() {
             find()
         }),
         screens: Box::new(move || vec![everywhere]),
+        taken: Box::new(|| false),
         sleeps: Box::new(|_| false),
         wake: Box::new(|_, _| false),
         camera: Box::new(|_, _, _| panic!("the real camera must stay off")),

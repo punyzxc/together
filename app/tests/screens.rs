@@ -104,6 +104,9 @@ fn every_state_renders_in_both_languages_and_themes() {
             ui.set_cards(2);
             ui.set_status(Status::Live);
             fit(&ui, lang, 1.0);
+            ui.set_taken(true);
+            shot(&ui, &format!("{l}-{t}-live-taken"), 1.0);
+            ui.set_taken(false);
             ui.set_status(Status::Frozen);
             shot(&ui, &format!("{l}-{t}-live-frozen"), 1.0);
             ui.set_status(Status::Live);
